@@ -14,7 +14,7 @@
          Den lå før her som et blokerende script-tag og blev dermed hentet og parset ved
          hvert eneste sidebesøg - også når man bare slår et kort op - selvom den kun er
          reserve for PaddleOCR. -->
-    <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+    <!-- MQTT-biblioteket (online-spil) hentes først, når man går online: se _mpLoadLib(). -->
     <style>
         :root {
             --bg-body:    #0c0e18;
@@ -7683,6 +7683,34 @@ body.fx-board-off .life-ambience { display: none; }
 .cmd-check.bad strong { color: #ffc2b8; }
 .cmd-check.note { color: var(--muted); }
 
+
+/* ── v8.46: online-status og live-panel ───────────────────────────────── */
+#mp-btn.mp-retrying { border-color: rgba(230,126,34,.55) !important; color: #f3b071 !important; }
+.mp-live-card {
+    padding: 14px; border-radius: 16px; margin-bottom: 14px;
+    background: var(--bg-panel); border: 1px solid var(--border-lit);
+}
+.mp-live-top { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+.mp-live-dot { width: 11px; height: 11px; border-radius: 50%; flex: none; background: #5dcc7a; box-shadow: 0 0 10px #5dcc7a99; }
+.mp-live-dot.retry { background: #e67e22; box-shadow: 0 0 10px #e67e2299; animation: mp-live-blink 1.1s ease-in-out infinite; }
+@keyframes mp-live-blink { 50% { opacity: .35; } }
+.mp-live-code { margin-left: auto; font-size: 12px; color: var(--muted); }
+.mp-live-code { white-space: nowrap; flex: none; }
+.mp-live-code b { color: var(--gold-lt, #e9cf8d); letter-spacing: 2px; padding-right: 2px; font-size: 15px; font-family: monospace; }
+.mp-live-role { margin: 6px 0 10px; font-size: 13px; color: var(--muted); }
+.mp-live-players { display: grid; gap: 6px; }
+.mp-live-player {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px;
+    background: var(--bg-input); border: 1px solid var(--border);
+}
+.mp-live-player .presence-dot { position: static; flex: none; }
+.mp-live-pname { flex: 1; min-width: 0; font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    border-left: 3px solid var(--pc, #888); padding-left: 8px; }
+.mp-live-pstate { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mp-live-actions { display: grid; gap: 8px; }
+.mp-live-actions .app-btn { width: 100%; }
+.mp-live-note { margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.5; text-align: center; }
+
 </style>
 </head>
 <body>
@@ -7773,6 +7801,7 @@ body.fx-board-off .life-ambience { display: none; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.46</span> — Online games are far steadier: every phone owns the numbers on its own seat, so life totals no longer jump back when a message is lost or the host’s phone has been locked. The app reconnects by itself after the screen lock, a lost network or a reload, and takes your seat back. Joining shows the table at once, even if the host’s phone is asleep, and room codes no longer mix up 0/O and 1/I. New: tap Online in the game bar to see who is connected and to leave the online game (the host ends it for everyone). Restart in an online game starts a new game for the whole table, and the host controls seats that have no phone</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.45</span> — Game table: Day / Night for the whole table (Tools), Treasure tokens and a mana pool in each player’s drawer. The sample hand now uses the London mulligan and counts your mulligans. Decks get a Commander check: 100 cards, one of each, and color identity. Sound can be switched off (Tools or Info). Fixed: buttons on cards with quotation marks in the name (Henzie “Toolbox” Torre) work again, and a safety fix for shared collection links</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.44</span> — Fixed: the Cardmarket button on a card no longer ends on Cardmarket’s “Sorry, you have been blocked” page. Cards without a Cardmarket link now open a Cardmarket search instead</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.43</span> — Deck categories: give each deck a category such as Old School, Premodern or Casual (or make your own). The deck list is grouped by category with quick filters. New formats with legality check: Premodern, Old School 93/94, Vintage, Pauper Commander, Oathbreaker and PreDH</div>
@@ -12856,7 +12885,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.45 · Arcane';
+const APP_VERSION = '8.46 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
@@ -13242,6 +13271,7 @@ function pickLife(n){
     setTimeout(()=>{
         initGame(currentPC);
         _beginGameSession();
+        if (mpMode === 'host') _mpNewEpoch();
         document.getElementById('view-play').classList.remove('setup-mode');
         revealBoard();
         mpBroadcast();
@@ -13260,6 +13290,7 @@ function quickReset(){
         p.cnt={energy:0,exp:0,rad:0}; p.flags={};});
     gameDayNight = '';   // nyt spil: hverken dag eller nat (renderBoard fjerner mærket)
     _resetTimersForNewGame();
+    if (mpMode === 'host') _mpNewEpoch();   // alle telefoner tager de nye tal
     renderBoard();
     cancelSetup();
     mpBroadcast();
@@ -13284,7 +13315,18 @@ function initGame(n){
     }
     gamePlayers=next; playerDisplayOrder=[]; renderBoard();
 }
-function showResetConfirm(){ showSetup(1); }
+function showResetConfirm(){
+    // Online: "Restart" giver et nyt spil til hele bordet med de samme pladser.
+    // (Før nulstillede en spiller kun sin egen telefon, og så sendte værten de
+    // gamle tal tilbage.) Antal spillere og format ændres under Online → Game settings.
+    if (mpMode !== 'local') {
+        if (!confirm('Start a new game for everyone?\n\nLife and counters reset for all players. Everyone keeps their seat.')) return;
+        if (mpMode === 'host') quickReset();
+        else { mpSendEvent({ type:'newGame' }); toast('Asking the host to start a new game…', '#555e7a'); }
+        return;
+    }
+    showSetup(1);
+}
 function confirmReset(){ quickReset(); }
 function resetGame(){ showSetup(1); }
 const _deadAlready = new Set();
@@ -13362,7 +13404,7 @@ function formatPlayerTimer(totalSeconds) {
         : `${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
 }
 function _canControlTimer(id) {
-    return mpMode === 'local' || mpMyPlayer === (id - 1);
+    return _mpCanControl(gamePlayers.find(p => p.id === id));
 }
 function _syncAllTurnTimers(historyEvent=null) {
     const timers = gamePlayers.map(p => ({
@@ -14244,8 +14286,9 @@ function setColor(id,v){const p=gamePlayers.find(x=>x.id===id);if(p)p.color=v;re
 // Værten broadcaster; klienter beder værten om at opdatere
 function mpPushPlayer(id){
     const p=gamePlayers.find(x=>x.id===id); if(!p) return;
-    if (mpMode === 'host') mpBroadcast();
+    if (mpMode === 'host') { if (_mpOwnsSeat(p)) _mpBump(p); mpBroadcast(); }
     else mpSendEvent({ type:'setPlayer', id, name:p.name, color:p.color });
+    if (mpMode === 'client' && gamePlayers[mpMyPlayer] === p) _mpSaveMe();
 }
 
 function renderBoard(force){
@@ -14289,7 +14332,7 @@ function renderBoard(force){
         box.style.borderColor=p.dead?'var(--red)':p.color;
         box.style.boxShadow=p.dead?'none':`inset 0 0 30px rgba(0,0,0,.6), 0 0 10px ${p.color}44`;
 
-        const isMyPlayer = mpMode === 'local' || mpMyPlayer === (p.id - 1);
+        const isMyPlayer = _mpCanControl(p);   // egen plads - og som vært også pladser uden telefon
         const ctrlStyle = isMyPlayer ? '' : 'opacity:.25;pointer-events:none;';
 
         // ── Chips: KUN tællere der er i brug (holder boardet rent) ──
@@ -14457,7 +14500,7 @@ function renderCounters() {
     if (!p) return closeCounters();
     if (!p.cnt) p.cnt = { energy:0, exp:0, rad:0 };
     if (!p.flags) p.flags = {};
-    const mine = mpMode === 'local' || mpMyPlayer === (p.id - 1);
+    const mine = _mpCanControl(p);
     const disabled = mine ? '' : 'disabled';
     const title = document.getElementById('cnt-title');
     title.textContent = p.name;
@@ -14660,7 +14703,8 @@ function setDayNight(value, remote) {
     gameDayNight = v;
     _dayNightApply();
     if (remote) return;
-    mpSendEvent({ type:'dayNight', v });
+    if (mpMode !== 'local') _mpTableRev++;
+    mpSendEvent({ type:'dayNight', v, trev:_mpTableRev });
     if (mpMode === 'host') mpBroadcast();
     vib(20);
     toast(v === 'day' ? '☀️ It becomes day' : v === 'night' ? '🌙 It becomes night' : 'Day / Night turned off', '#555e7a');
@@ -14693,7 +14737,8 @@ function toggleFlag(key) {
     p.flags[key] = on;
     const flagLabels = {mon:'Monarch',init:'The Initiative',bless:'The City’s Blessing'};
     _logGameEvent('status',p.id,0,{action:on?'on':'off',label:flagLabels[key]||key});
-    mpSendEvent({ type:'setFlag', id: p.id, key, on });
+    if (mpMode !== 'local') _mpTableRev++;
+    mpSendEvent({ type:'setFlag', id: p.id, key, on, trev:_mpTableRev });
     renderBoard(); renderCounters(); vib(20);
     if (on) toast(key === 'mon'
         ? `${p.name} is now the Monarch`
@@ -19674,14 +19719,188 @@ let _mpCode     = '';
 let mpMode      = 'local';      // 'local' | 'host' | 'client'
 let _mpReceiving = false;
 let mpMyPlayer  = -1;           // 0-baseret index — hvilken spiller styrer denne enhed
+// Enhedens faste id. Bruges til at vide hvem der sidder på hvilken plads, og
+// overlever genindlæsning, så man kan komme tilbage på sin egen plads.
 const _mpClientId = (() => {
     let cid = localStorage.getItem('mtg_mp_cid');
     if (!cid) { cid = 'mtgh-' + Math.random().toString(36).substr(2, 10); localStorage.setItem('mtg_mp_cid', cid); }
     return cid;
 })();
 
+// ── Forbindelse og synk (v8.46) ───────────────
+// Brokeren kender en forbindelse på dens clientId, og to forbindelser med samme
+// id smider hinanden af. Før brugte appen enhedens faste id som clientId, så
+// hvis den samme telefon havde appen åben to steder (hjemmeskærms-appen OG
+// Safari fra QR-koden), sparkede de hinanden af i ring: "svært at joine".
+// Nu får hver forbindelse sit eget id; enheds-id'et sendes i hver besked.
+const MP_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const MP_LIB_URLS = ['https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js',
+                     'https://cdn.jsdelivr.net/npm/mqtt@5.17.0/dist/mqtt.min.js'];
+const MP_HOST_KEY = 'mh_mp_host';      // værtens gemte spil, så en genindlæsning ikke nulstiller alle
+const MP_ME_KEY   = 'mh_mp_me';        // min plads/navn/farve, så jeg selv kan tage den igen
+let _mpLibPromise = null;
+let _mpConnState = 'off';              // 'off' | 'connecting' | 'online' | 'retrying'
+let _mpEverConnected = false;
+let _mpLastOwnEcho = 0;                // sidst vi hørte vores egen besked komme tilbage
+let _mpLastTick = 0;
+let _mpDropToastT = null, _mpDropToastShown = false;
+// Synk-model: hver telefon ejer tallene på sin egen plads (liv, skade, tællere).
+// Hver ændring får et nyt versionsnummer (p.rev) og sendes som hele tal, ikke
+// som "+1/-1". Så gør en tabt, dobbelt eller forsinket besked ingen skade, og
+// værtens ældre udgave kan aldrig overskrive en spillers nyere tal.
+let _mpEpoch = 0;          // hvilket spil tallene hører til (tidspunkt for spilstart; 0 = ukendt)
+let _mpEpochOwned = false; // værten har selv startet eller gendannet spillet
+let _mpTableRev = 0;       // version af det fælles bord (Monarch, Initiative, dag/nat)
+let _mpHostSince = 0;      // hvornår denne vært begyndte - den ældste vært vinder, hvis der er to
+
+function _mpLoadLib() {
+    if (window.mqtt && window.mqtt.connect) return Promise.resolve(window.mqtt);
+    if (_mpLibPromise) return _mpLibPromise;
+    _mpLibPromise = (async () => {
+        for (const src of MP_LIB_URLS) {
+            try {
+                await new Promise((resolve, reject) => {
+                    const sc = document.createElement('script');
+                    sc.src = src; sc.onload = resolve; sc.onerror = reject;
+                    document.head.appendChild(sc);
+                    setTimeout(reject, 12000);
+                });
+                if (window.mqtt && window.mqtt.connect) return window.mqtt;
+            } catch (e) { /* prøv næste */ }
+        }
+        _mpLibPromise = null;
+        throw new Error('mqtt unavailable');
+    })();
+    return _mpLibPromise;
+}
+function _mpNewCode() {
+    // Uden 0/O, 1/I/L - de forveksles, når koden læses op over bordet.
+    const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const b = new Uint8Array(6); crypto.getRandomValues(b);
+    return Array.from(b, x => A[x % A.length]).join('');
+}
+function _mpTopic() { return 'mtghelper/' + _mpCode + '/state'; }
+function _mpStore(key, value) {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) {}
+}
+function _mpRead(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+function _mpSetConn(state) {
+    _mpConnState = state;
+    mpUpdateBtn();
+    if (document.getElementById('mp-panel-live')?.style.display === 'block') mpRenderLive();
+}
+
+// Hvem må ændre tallene på en plads? Ejeren: den telefon der sidder der. En
+// plads uden telefon (fx en ven uden app) styres af værten.
+function _mpOwnsSeat(p) {
+    if (!p) return false;
+    if (mpMode === 'local') return true;
+    if (mpMyPlayer >= 0 && gamePlayers[mpMyPlayer] === p) return true;
+    return mpMode === 'host' && !p.claimedBy;
+}
+function _mpCanControl(p) { return mpMode === 'local' || _mpOwnsSeat(p); }
+function _mpSnap(p) {
+    return { id:p.id, rev:p.rev || 0, life:p.life, poison:p.poison || 0, tax:p.tax || 0,
+             cmdDmg:{ ...(p.cmdDmg || {}) }, cnt:{ ...(p.cnt || {}) }, dead:!!p.dead,
+             name:p.name, color:p.color, bg:p.bg || '' };
+}
+function _mpBump(p) { p.rev = (p.rev || 0) + 1; return p.rev; }
+// Tag imod en spillers tal fra den telefon der ejer pladsen. Kun en nyere
+// version end den vi har, og kun fra pladsens egen telefon (eller værten for
+// en plads uden telefon). Returnerer de gamle tal, eller false.
+function _mpTakeSnap(snap, epoch, sender) {
+    const p = gamePlayers.find(x => x.id === snap?.id);
+    if (!p || _mpOwnsSeat(p)) return false;
+    const allowed = p.claimedBy ? p.claimedBy === sender : sender === gamePlayers[0]?.claimedBy;
+    if (!allowed) return false;
+    epoch = Number(epoch) || 0;
+    if (epoch !== _mpEpoch) {
+        if (mpMode === 'host' && !_mpEpochOwned && epoch > _mpEpoch) { _mpEpoch = epoch; _mpEpochOwned = true; }
+        else { if (epoch > _mpEpoch && mpMode === 'client') mpSendEvent({ type:'requestState' }); return false; }
+    }
+    const rev = Number(snap.rev) || 0;
+    if (rev <= (p.rev || 0)) return false;
+    const before = { life:p.life, poison:p.poison || 0, tax:p.tax || 0, cmd:Object.values(p.cmdDmg || {}).reduce((s,v)=>s+(+v||0),0) };
+    const num = v => Number.isFinite(+v) ? +v : 0;
+    const obj = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).map(([k, v]) => [k, Math.max(0, num(v))]));
+    p.life = num(snap.life); p.poison = Math.max(0, num(snap.poison)); p.tax = Math.max(0, num(snap.tax));
+    p.cmdDmg = obj(snap.cmdDmg); p.cnt = obj(snap.cnt);
+    if (typeof snap.name === 'string' && snap.name) p.name = snap.name;
+    if (typeof snap.color === 'string') p.color = snap.color;
+    if (typeof snap.bg === 'string') p.bg = snap.bg;
+    p.rev = rev;
+    checkDeath(p);
+    if (mpMode === 'host') _mpSaveHostSoon();
+    return before;
+}
+// Det fælles bord (Monarch m.fl. og dag/nat) har sit eget versionsnummer.
+function _mpTableSnap() {
+    return { trev:_mpTableRev, dn:gameDayNight, flags:Object.fromEntries(gamePlayers.map(p => [p.id, { ...(p.flags || {}) }])) };
+}
+function _mpTakeTable(t) {
+    const trev = Number(t?.trev) || 0;
+    if (trev <= _mpTableRev) return false;
+    _mpTableRev = trev;
+    const flags = t.flags && typeof t.flags === 'object' ? t.flags : {};
+    gamePlayers.forEach(p => {
+        const f = flags[p.id] || flags[String(p.id)];
+        if (f && typeof f === 'object') p.flags = { mon:!!f.mon, init:!!f.init, bless:!!f.bless };
+    });
+    setDayNight(typeof t.dn === 'string' ? t.dn : '', true);
+    if (mpMode === 'host') _mpSaveHostSoon();
+    return true;
+}
+// Mine pladser som hele tal til de andre: med hvert hjerteslag og når værten
+// viser sig at være bagud (fx efter at have sovet).
+function _mpSendMine() {
+    if (mpMode === 'local') return;
+    const msg = { type:'hb', epoch:_mpEpoch, snaps:gamePlayers.filter(p => _mpOwnsSeat(p)).map(_mpSnap) };
+    if (_mpTableRev > 0) msg.table = _mpTableSnap();
+    mpSendEvent(msg);
+}
+let _mpMineTimer = null;
+function _mpSendMineSoon() { clearTimeout(_mpMineTimer); _mpMineTimer = setTimeout(_mpSendMine, 300); }
+// Nyt spil: alle versionsnumre starter forfra, og alle telefoner tager værtens tal.
+function _mpNewEpoch() {
+    _mpEpoch = Date.now(); _mpEpochOwned = true; _mpTableRev = 0;
+    gamePlayers.forEach(p => { p.rev = 0; });
+}
+
+// ── Værtens spil gemmes lokalt ────────────────
+// Før startede en genindlæst vært et tomt spil og sendte det ud til alle, så
+// hele bordets liv blev nulstillet. Nu gemmes værtens spil og hentes igen.
+let _mpSaveTimer = null;
+function _mpSaveHostSoon() { if (mpMode !== 'host') return; clearTimeout(_mpSaveTimer); _mpSaveTimer = setTimeout(_mpSaveHost, 800); }
+function _mpSaveHost() {
+    if (mpMode !== 'host' || !_mpCode) return;
+    _mpStore(MP_HOST_KEY, {
+        code:_mpCode, savedAt:Date.now(), epoch:_mpEpoch, hostSince:_mpHostSince, tableRev:_mpTableRev,
+        dayNight:gameDayNight, started:!!_mpStarted, pc:currentPC, format:gameFormat, startLife,
+        players:gamePlayers.map(p => { const { idleMs, ...rest } = p; return rest; }),
+        session:{ id:_gameSession.id, startedAt:_gameSession.startedAt, startingPlayerId:_gameSession.startingPlayerId || null,
+                  events:(_gameSession.events || []).slice(-150) }
+    });
+}
+function _mpRestoreHost(code) {
+    const s = _mpRead(MP_HOST_KEY);
+    if (!s || s.code !== code || Date.now() - (s.savedAt || 0) > 12 * 3600e3 || !Array.isArray(s.players) || !s.players.length) return false;
+    gamePlayers = s.players;
+    currentPC = s.pc || s.players.length; gameFormat = s.format || gameFormat; startLife = s.startLife || startLife;
+    _mpEpoch = s.epoch || 0; _mpEpochOwned = !!s.epoch; _mpHostSince = s.hostSince || Date.now();
+    _mpTableRev = s.tableRev || 0; gameDayNight = s.dayNight || ''; _mpStarted = !!s.started;
+    if (s.session) Object.assign(_gameSession, s.session);
+    playerDisplayOrder = [];
+    document.getElementById('view-play')?.classList.remove('setup-mode');
+    return true;
+}
+
 // ── Modal UI ──────────────────────────────────
-function openMpModal()  { document.getElementById('mp-modal').style.display = 'block'; }
+function openMpModal()  {
+    document.getElementById('mp-modal').style.display = 'block';
+    // Midt i et online-spil: vis status og "forlad" i stedet for opsætningen.
+    const inGame = mpMode === 'host' ? _mpStarted : (mpMode === 'client' && mpMyPlayer >= 0 && !_mpPendingClaim && _mpInGameShown);
+    if (inGame) mpShowLive();
+}
 function closeMpModal() {
     document.getElementById('mp-modal').style.display = 'none';
     const vp = document.getElementById('view-play');
@@ -19696,7 +19915,7 @@ function closeMpModal() {
 }
 
 function _mpShowPanel(name) {
-    ['idle','join','host','client','client-setup','waiting'].forEach(p => {
+    ['idle','join','host','client','client-setup','waiting','live'].forEach(p => {
         const el = document.getElementById('mp-panel-' + p);
         if (el) el.style.display = p === name ? 'block' : 'none';
     });
@@ -19710,18 +19929,27 @@ function mpShowIdle() {
         if (last) btn.innerHTML = `↩ Resume game <b style="letter-spacing:2px;margin-left:6px;">${last}</b>`;
     }
 }
-function mpResumeLast() {
+function mpResumeLast(opts = {}) {
     const code = localStorage.getItem('mtg_mp_room');
     if (!code) return;
     const role = localStorage.getItem('mtg_mp_role') || 'client';
+    if (mpMode !== 'local') mpDisconnect();
     if (role === 'host') {
-        // Du var værten — start rummet igen med samme kode
-        toast('Restarting your game ' + code + '…');
-        if (!gamePlayers.length) initGame(currentPC);
-        _mpConnect(code, 'host');
+        // Du var værten - start rummet igen med samme kode og det gemte spil.
+        const restored = _mpRestoreHost(code);
+        if (!restored) {
+            if (!gamePlayers.length) initGame(currentPC);
+            _mpHostSince = Date.now(); _mpEpoch = 0; _mpEpochOwned = false;   // tager spillet fra de andre telefoner
+        }
+        if (!opts.quiet) toast('Restarting your game ' + code + '…');
+        if (restored && _mpStarted) {
+            if (!document.getElementById('view-play')?.classList.contains('active')) switchView('play', document.querySelector('nav div:nth-child(7)'));
+            renderBoard();
+        }
+        _mpConnect(code, 'host', { quiet: opts.quiet });
     } else {
         _mpShowWaiting(code);
-        _mpConnect(code, 'client');
+        _mpConnect(code, 'client', { quiet: opts.quiet });
     }
 }
 
@@ -19735,7 +19963,7 @@ function _mpShowWaiting(code) {
     clearTimeout(_mpWaitTimer);
     _mpWaitTimer = setTimeout(() => {
         if (mpMode === 'client' && mpMyPlayer === -1 && !_lastHostState) _mpNoHost(code);
-    }, 8000);
+    }, 15000);
 }
 let _mpWaitTimer = null;
 
@@ -19746,15 +19974,21 @@ function _mpNoHost(code) {
         <span style="font-size:12px;">The game may be over, or the host has closed the app.</span>`;
     const act = document.getElementById('mp-wait-actions');
     if (act) act.style.display = 'block';
+    // Står man allerede på pladsvalget (værtens gemte tilstand kom frem), så sig det dér.
+    const ses = document.getElementById('mp-setup-session');
+    if (ses && _mpCode) ses.textContent = 'Session: ' + _mpCode + ' · the host’s phone is not answering right now — your seat is confirmed when it is back';
 }
 
 // Overtag rummet som vært (fx hvis den oprindelige vært er væk)
 function mpBecomeHost() {
     const code = _mpCode || localStorage.getItem('mtg_mp_room');
     if (!code) return;
-    try { _mpClient?.end(true); } catch(e) {}
-    _mpClient = null; mpMode = 'local'; mpMyPlayer = -1;
+    _mpTeardownClient();
+    mpMode = 'local'; mpMyPlayer = -1;
     if (!gamePlayers.length) initGame(currentPC);
+    // En ny vært kender ikke spillets tal endnu; dem sender de andre telefoner.
+    // Vender den oprindelige vært tilbage, vinder den (den har været vært længst).
+    _mpHostSince = Date.now(); _mpEpoch = 0; _mpEpochOwned = false; _mpStarted = true;
     toast('You are now the host of ' + code);
     _mpConnect(code, 'host');
 }
@@ -19779,9 +20013,11 @@ function mpUpdateBtn() {
         document.getElementById('mp-btn-label').textContent = ' Connect';
         btn.classList.remove('connected');
     } else {
-        document.getElementById('mp-btn-icon').textContent = '🟢';
-        document.getElementById('mp-btn-label').textContent = ' Connected';
+        const up = _mpConnState === 'online';
+        document.getElementById('mp-btn-icon').textContent = up ? '🟢' : '🟠';
+        document.getElementById('mp-btn-label').textContent = up ? ' Online' : (_mpEverConnected ? ' Reconnecting…' : ' Connecting…');
         btn.classList.add('connected');
+        btn.classList.toggle('mp-retrying', !up);
     }
     // Only host can press "Hvem starter?" in multiplayer
     const wsBtn = document.getElementById('tilb-who-starts-btn');
@@ -19855,6 +20091,7 @@ function mpHostSetPlayers(n) {
     gamePlayers.forEach(p => { if (p.claimedBy && wasReady.get(p.id)) p.ready = true; });
     if (gamePlayers[0]) { gamePlayers[0].name = name; gamePlayers[0].color = color; gamePlayers[0].claimedBy = _mpClientId; }
     _mpStarted = false;
+    _mpNewEpoch();
     // Kun værten skal melde klar igen - de andre har allerede valgt navn og farve.
     if (gamePlayers[0]) gamePlayers[0].ready = false;
     renderBoard(); mpBroadcast();
@@ -19870,6 +20107,7 @@ function mpHostSetFormat(f) {
     startLife = f === 'commander' ? 40 : 20;
     gamePlayers.forEach(p => { p.life = startLife; p.poison = 0; p.tax = 0;
         Object.keys(p.cmdDmg).forEach(k => p.cmdDmg[k] = 0); });
+    _mpNewEpoch();
     renderBoard(); mpBroadcast();
     document.querySelectorAll('.mp-host-fmt-btn').forEach(b =>
         b.classList.toggle('active', b.dataset.fmt === f));
@@ -19880,6 +20118,7 @@ function mpHostSetFormat(f) {
 function mpHostSetLife(n) {
     startLife = n;
     gamePlayers.forEach(p => { p.life = n; });
+    _mpNewEpoch();
     renderBoard(); mpBroadcast();
     document.querySelectorAll('.mp-host-sl-btn').forEach(b =>
         b.classList.toggle('active', +b.dataset.sl === n));
@@ -19935,32 +20174,69 @@ function _mpSanitize(v, key, depth = 0) {
 }
 
 // ── Intern forbindelsesfunktion ───────────────
-function _mpConnect(code, role) {
+function _mpTeardownClient(graceful) {
+    const c = _mpClient; _mpClient = null;
+    if (!c) return;
+    // Handlerne tjekker selv "_mpClient !== client", så den gamle forbindelse kan
+    // ikke længere røre spillet. Pæn afslutning sender ventende beskeder først
+    // (fx "release" eller værtens farvel); ellers med det samme.
+    try {
+        if (graceful) { c.end(false, {}, () => {}); setTimeout(() => { try { c.end(true); } catch (e) {} }, 2000); }
+        else c.end(true);
+    } catch (e) {}
+}
+function _mpRestart() {
+    if (mpMode === 'local' || !_mpCode) return;
+    _mpConnect(_mpCode, mpMode, { quiet: true, restart: true });
+}
+async function _mpConnect(code, role, opts = {}) {
     _mpCode = code;
-    localStorage.setItem('mtg_mp_room', code);
-    localStorage.setItem('mtg_mp_role', role);
-
-    // Vis forbinder-status
-    if (role === 'host') {
-        document.getElementById('mp-host-status').textContent = 'Connecting…';
-        mpShowHost();
-    } else {
-        const joinBtn = document.querySelector('#mp-panel-join .app-btn');
-        if (joinBtn) { joinBtn.textContent = 'Connecting…'; joinBtn.disabled = true; }
+    _mpStore('mtg_mp_room', code);
+    _mpStore('mtg_mp_role', role);
+    _mpStore('mh_mp_active_at', String(Date.now()));
+    if (!opts.restart) {
+        _mpEverConnected = false;
+        if (role === 'host') {
+            const st = document.getElementById('mp-host-status'); if (st) st.textContent = 'Connecting…';
+            mpShowHost();
+        } else {
+            const joinBtn = document.getElementById('mp-join-btn');
+            if (joinBtn) { joinBtn.textContent = 'Connecting…'; joinBtn.disabled = true; }
+        }
     }
-
-    _mpClient = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', {
-        clientId: _mpClientId,
-        connectTimeout: 10000,
-        keepalive: 30,
-        clean: true,
-        reconnectPeriod: 3000,
-    });
+    _mpTeardownClient();
+    _mpSetConn(_mpEverConnected ? 'retrying' : 'connecting');
+    let lib;
+    try { lib = await _mpLoadLib(); }
+    catch (e) {
+        if (_mpCode !== code) return;
+        _mpSetConn('off');
+        toast('Could not load the online module — check your internet connection and try again', '#e74c3c');
+        const joinBtn = document.getElementById('mp-join-btn');
+        if (joinBtn) { joinBtn.textContent = 'Connect'; joinBtn.disabled = false; }
+        if (mpMode === 'local') mpShowIdle();
+        return;
+    }
+    if (_mpCode !== code || _mpClient) return;   // man nåede at forlade eller skifte rum imens
 
     const topic = 'mtghelper/' + code + '/state';
+    const client = lib.connect(MP_BROKER, {
+        clientId: _mpClientId + '-' + Math.random().toString(36).slice(2, 7),
+        connectTimeout: 8000,
+        keepalive: 20,          // en død forbindelse opdages efter ca. 30 sek. i stedet for 45
+        clean: true,
+        reconnectPeriod: 2000,
+    });
+    _mpClient = client;
 
-    _mpClient.on('connect', () => {
-        _mpClient.subscribe(topic);
+    client.on('connect', () => {
+        if (_mpClient !== client) return;
+        client.subscribe(topic, { qos: 1 });
+        const firstTime = !_mpEverConnected;
+        _mpEverConnected = true;
+        _mpLastOwnEcho = Date.now(); _mpLastTick = Date.now();
+        clearTimeout(_mpDropToastT);
+        _mpSetConn('online');
         const isReconnect = (mpMode === role);
         if (!isReconnect) {
             // Første forbindelse
@@ -19973,69 +20249,107 @@ function _mpConnect(code, role) {
                 _mpJoinedClients.clear();
                 mpUpdateHostJoinStatus();
                 mpBroadcast();
+                _mpSendMine();
             } else {
                 const joinBtn = document.getElementById('mp-join-btn');
                 if (joinBtn) { joinBtn.textContent = 'Connected — loading game data…'; joinBtn.disabled = true; }
                 // Spørg flere gange — første besked kan gå tabt på en offentlig broker
-                [400, 1600, 3500, 6000].forEach(ms =>
-                    setTimeout(() => { if (mpMode === 'client' && !_lastHostState) mpSendEvent({ type: 'requestState' }); }, ms));
+                [400, 1600, 3500, 6000, 10000].forEach(ms =>
+                    setTimeout(() => { if (mpMode === 'client' && _mpClient === client && !_lastHostState) mpSendEvent({ type: 'requestState' }); }, ms));
             }
         } else {
             // Genforbundet — bevar plads og synkroniser state
-            toast('Reconnected ✓');
+            if (_mpDropToastShown || (firstTime && opts.quiet)) toast('Reconnected ✓');
             if (role === 'host') mpBroadcast();
-            else setTimeout(() => mpSendEvent({ type: 'requestState' }), 400);
+            else setTimeout(() => mpSendEvent({ type: 'requestState' }), 300);
+            _mpSendMineSoon();
         }
+        _mpDropToastShown = false;
         mpUpdateBtn();
-        // Heartbeat: fortæl de andre at denne enhed stadig er her
+        // Heartbeat: fortæl de andre at denne enhed stadig er her (og send mine tal)
         clearInterval(_mpHbIv);
-        _mpHbIv = setInterval(() => {
-            mpSendEvent({ type: 'hb' });
-            if (mpMode === 'host') mpBroadcast();          // fast synk, så intet driver fra hinanden
-            else if (_lastHostState && Date.now() - _lastHostState > 30000 && !_hostGoneWarned) {
-                _hostGoneWarned = true;
-                toast('⚠️ No contact with the host — the game continues locally', '#e67e22');
-            }
-        }, 8000);
+        _mpHbIv = setInterval(_mpHeartbeat, 8000);
         clearInterval(_mpSweepIv);
         if (role === 'host') _mpSweepIv = setInterval(_mpSweepStaleClaims, 15000);
     });
 
-    _mpClient.on('message', (_t, msg) => {
+    client.on('message', (_t, msg, packet) => {
+        if (_mpClient !== client) return;
+        if (!msg || !msg.length) return;                 // tom besked = værten har ryddet rummet
         try {
             const data = _mpSanitize(JSON.parse(msg.toString()));
             if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-            if (data._sender === _mpClientId) return; // ignorer egne beskeder
+            if (data._sender === _mpClientId) { _mpLastOwnEcho = Date.now(); return; } // eget ekko: forbindelsen virker
+            _mpStore('mh_mp_active_at', String(Date.now()));
             // Host tæller unikke klienter der har sendt beskeder
             if (data._sender) _mpLastSeen[data._sender] = Date.now();
-            if (mpMode === 'host' && data._sender) {
+            if (mpMode === 'host' && data._sender && !data.players) {
                 _mpJoinedClients.add(data._sender);
                 mpUpdateHostJoinStatus();
                 mpUpdateReadyList();
             }
-            mpApplyState(data);
+            mpApplyState(data, !!(packet && packet.retain));
         } catch(e) {}
     });
 
-    _mpClient.on('error', () => {
-        toast('Connection error — try again');
-        mpDisconnect();
-    });
+    // En fejl eller et tabt net afbryder IKKE længere spillet. MQTT.js prøver
+    // selv igen hvert 2. sek.; knappen viser "Reconnecting…" imens. (Før kaldte
+    // en enkelt fejl mpDisconnect(), og så var man ude af spillet for godt.)
+    const down = () => {
+        if (_mpClient !== client) return;
+        _mpSetConn(_mpEverConnected ? 'retrying' : 'connecting');
+        clearTimeout(_mpDropToastT);
+        _mpDropToastT = setTimeout(() => {
+            if (_mpClient === client && !client.connected && mpMode !== 'local' && !_mpDropToastShown) {
+                _mpDropToastShown = true;
+                toast('Connection lost — reconnecting…', '#e67e22');
+            }
+        }, 4000);
+    };
+    client.on('error', down);
+    client.on('close', down);
+    client.on('offline', down);
 
-    _mpClient.on('close', () => {
-        if (mpMode !== 'local') {
-            toast('Connection lost — retrying…');
-            // Kalder ikke mpDisconnect — MQTT.js genforbinder automatisk
-        }
-    });
-
-    // Timeout
     setTimeout(() => {
-        if (_mpClient && !_mpClient.connected) {
-            toast('Timeout — could not connect');
-            mpDisconnect();
-        }
+        if (_mpClient === client && !client.connected && !_mpEverConnected)
+            toast('Still trying to reach the online server…', '#e67e22');
     }, 12000);
+}
+
+// Hjerteslag hvert 8. sek.
+function _mpHeartbeat() {
+    if (mpMode === 'local') return;
+    const now = Date.now();
+    // Har telefonen sovet? Så har vi ikke hørt fra nogen. Giv alle pladser et
+    // frisk "sidst set", ellers frigiver værten alle pladser, så snart den vågner.
+    if (_mpLastTick && now - _mpLastTick > 20000) Object.keys(_mpLastSeen).forEach(k => { _mpLastSeen[k] = now; });
+    _mpLastTick = now;
+    if (!_mpClient || !_mpClient.connected) return;
+    // Siger forbindelsen at den er oppe, men vi hører ikke engang vores egne
+    // beskeder? Så er den død (typisk efter skærmlås på iPhone) - byg den op igen.
+    if (now - _mpLastOwnEcho > 26000) { _mpRestart(); return; }
+    _mpSendMine();
+    if (mpMode === 'host') mpBroadcast();
+    else if (_lastHostState && now - _lastHostState > 30000 && !_hostGoneWarned) {
+        _hostGoneWarned = true;
+        toast('⚠️ The host’s phone is not answering — the rest of you stay in sync', '#e67e22');
+    }
+    _mpStore('mh_mp_active_at', String(now));
+}
+// Telefonen vågner, appen kommer frem igen, eller nettet er tilbage.
+function _mpWake() {
+    if (mpMode === 'local' || !_mpCode) return;
+    if (!_mpClient || !_mpClient.connected || Date.now() - _mpLastOwnEcho > 20000) { _mpRestart(); return; }
+    if (mpMode === 'host') mpBroadcast(); else mpSendEvent({ type:'requestState' });
+    _mpSendMineSoon();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _mpWake(); });
+window.addEventListener('pageshow', e => { if (e.persisted) _mpWake(); });
+window.addEventListener('online', _mpWake);
+function mpReconnectNow() {
+    if (mpMode === 'local') return;
+    toast('Reconnecting…', '#555e7a');
+    _mpRestart();
 }
 
 // ── QR-KODE & INVITATION ──────────────────────
@@ -20087,37 +20401,104 @@ function mpCopyCode() {
 
 // ── Public API ────────────────────────────────
 function mpStartHost() {
-    const code = Math.random().toString(36).substr(2, 6).toUpperCase();
+    if (mpMode !== 'local') mpDisconnect();
+    if (!gamePlayers.length) initGame(currentPC);
+    const code = _mpNewCode();
+    _mpHostSince = Date.now(); _mpStarted = false;
+    _mpNewEpoch();
+    _mpStore(MP_HOST_KEY, null);
     _mpConnect(code, 'host');
 }
 
 function mpJoin() {
-    const code = document.getElementById('mp-join-input').value.trim().toUpperCase();
+    // Mellemrum, bindestreger og små bogstaver er ligegyldige
+    const code = document.getElementById('mp-join-input').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length < 4) { toast('Enter a valid code'); return; }
+    if (mpMode !== 'local') mpDisconnect();
     _mpShowWaiting(code);
     _mpConnect(code, 'client');
 }
 
-function mpDisconnect() {
+// Afbryd forbindelsen (internt). Brug mpLeaveGame() for "forlad spillet".
+function mpDisconnect(opts = {}) {
     // Frigiv min plads så andre kan tage den
     if (mpMode === 'host') {
         if (mpMyPlayer >= 0 && gamePlayers[mpMyPlayer]) gamePlayers[mpMyPlayer].claimedBy = null;
-        mpBroadcast();
+        if (!opts.ending) mpBroadcast();
     } else if (mpMode === 'client') {
         mpSendEvent({ type:'release' });
     }
     _lastSeqSeen = -1; _mpHostRunSeen = ''; _mpHostStarted = false; _mpSetupInitedFor = ''; _mpInGameShown = false;
     _mpStopClaim();
     clearInterval(_mpHbIv); clearInterval(_mpSweepIv); _mpHbIv = _mpSweepIv = null;
-    clearTimeout(_mpWaitTimer); _lastHostState = 0;
-    if (_mpClient) { try { _mpClient.end(true); } catch(e){} _mpClient = null; }
+    clearTimeout(_mpWaitTimer); clearTimeout(_mpDropToastT); clearTimeout(_mpSaveTimer); _lastHostState = 0;
+    _mpTeardownClient(true);
+    _mpEpoch = 0; _mpEpochOwned = false; _mpTableRev = 0; _mpHostSince = 0; _mpStarted = false;
+    _mpEverConnected = false; _mpDropToastShown = false;
+    _mpStore('mh_mp_active_at', null);      // ingen automatisk genforbindelse næste gang appen åbnes
     mpMode = 'local'; _mpCode = ''; mpMyPlayer = -1;
+    _mpSetConn('off');
     // Reset join-knap
     const joinBtn = document.getElementById('mp-join-btn');
     if (joinBtn) { joinBtn.textContent = 'Connect'; joinBtn.disabled = false; }
     mpShowIdle(); mpUpdateBtn();
     renderBoard(); // opdater knapper
 }
+
+// "Forlad online-spillet": værten afslutter for alle, en spiller går ud.
+// Bordet bliver på telefonen, så man kan spille videre offline.
+function mpLeaveGame() {
+    if (mpMode === 'local') { closeMpModal(); return; }
+    const host = mpMode === 'host';
+    const inGame = host ? (_mpStarted || _mpJoinedClients.size > 0) : mpMyPlayer >= 0;
+    if (inGame && !confirm(host
+        ? 'End the online game for everyone?\n\nThe other phones are disconnected. The table stays on your phone, so you can carry on offline.'
+        : 'Leave the online game?\n\nYour seat is freed. The table stays on your phone, so you can carry on offline.')) return;
+    if (host && _mpClient?.connected) {
+        mpSendEvent({ type:'hostLeft' });
+        // Ryd værtens gemte tilstand på brokeren, så ingen kan "joine" et afsluttet spil.
+        try { _mpClient.publish(_mpTopic(), '', { qos:1, retain:true }); } catch (e) {}
+    }
+    mpDisconnect({ ending: host });
+    ['mtg_mp_room', 'mtg_mp_role', MP_ME_KEY, MP_HOST_KEY].forEach(k => _mpStore(k, null));
+    mpShowIdle();
+    closeMpModal();
+    renderBoard();
+    toast(host ? 'Online game ended — you are playing offline now' : 'You left the online game — you are playing offline now');
+}
+
+function mpShowLive() { mpRenderLive(); _mpShowPanel('live'); }
+function mpRenderLive() {
+    const state = document.getElementById('mp-live-state');
+    if (!state) return;
+    const up = _mpConnState === 'online';
+    document.getElementById('mp-live-dot').className = 'mp-live-dot ' + (up ? 'on' : 'retry');
+    state.textContent = up ? 'Online' : 'Reconnecting…';
+    document.getElementById('mp-live-code').textContent = _mpCode;
+    const me = gamePlayers[mpMyPlayer];
+    document.getElementById('mp-live-role').textContent = mpMode === 'host'
+        ? 'You are the host' + (me ? ' · ' + me.name : '')
+        : (me ? 'You are ' + me.name + ' (Player ' + (mpMyPlayer + 1) + ')' : 'You have not taken a seat yet');
+    document.getElementById('mp-live-players').innerHTML = gamePlayers.map((pl, i) => {
+        const st = pl.claimedBy ? _mpPlayerStatus(pl) : 'none';
+        const label = i === mpMyPlayer ? 'This phone'
+            : !pl.claimedBy ? (mpMode === 'host' ? 'No phone — you control it' : 'No phone — the host controls it')
+            : st === 'offline' ? 'Away' : 'Online';
+        return `<div class="mp-live-player"><span class="presence-dot ${i === mpMyPlayer ? 'online' : st}"></span>
+            <span class="mp-live-pname" style="--pc:${_safeHTML(pl.color)}">${_safeHTML(pl.name)}</span>
+            <span class="mp-live-pstate">${label}</span></div>`;
+    }).join('');
+    const host = mpMode === 'host';
+    document.getElementById('mp-live-settings-btn').style.display = host ? '' : 'none';
+    document.getElementById('mp-live-leave-btn').innerHTML = host
+        ? '<i class="fa-solid fa-power-off"></i> End online game for everyone'
+        : '<i class="fa-solid fa-right-from-bracket"></i> Leave online game';
+}
+function mpLiveInvite() {
+    if (mpMode === 'host') mpShowHost();     // QR-koden står øverst
+    else mpShareInvite();
+}
+setInterval(() => { if (document.getElementById('mp-panel-live')?.style.display === 'block' && document.getElementById('mp-modal')?.style.display === 'block') mpRenderLive(); }, 2000);
 
 function mpShowPlayerPicker(playerCount) {
     const existing = document.getElementById('mp-player-picker');
@@ -20200,16 +20581,27 @@ function mpConfirmPick() {
 
 // ── Send enkelt-event (ikke state) ───────────
 function mpSendEvent(event) {
-    if (mpMode === 'local' || !_mpClient?.connected) return;
+    if (mpMode === 'local') return;
+    // En ændring på en plads jeg ejer får et nyt versionsnummer og sendes som
+    // hele tal. Det sker også uden forbindelse, så det nyeste vinder bagefter.
+    if (event.type === 'adj' || event.type === 'setPlayer' || event.type === 'setBg') {
+        const p = gamePlayers.find(x => x.id === event.id);
+        if (p && _mpOwnsSeat(p)) { _mpBump(p); event.snap = _mpSnap(p); event.epoch = _mpEpoch; }
+        _mpSaveHostSoon();
+        if (mpMode === 'host') _mpBroadcastSoon();   // hold den gemte tilstand på brokeren frisk til nye/genindlæste telefoner
+    }
+    if (!_mpClient?.connected) return;
     try {
-        _mpClient.publish('mtghelper/' + _mpCode + '/state',
-            JSON.stringify({ ...event, _sender: _mpClientId }), { qos: 0 });
+        // QoS 1: brokeren sender igen, hvis en besked ikke kom frem
+        _mpClient.publish(_mpTopic(), JSON.stringify({ ...event, _sender: _mpClientId }), { qos: 1 });
     } catch(e) {}
 }
 
 // ── Broadcast & modtag ────────────────────────
 let _stateSeq = 0, _lastSeqSeen = -1, _lastHostState = 0, _hostGoneWarned = false;
 const _mpHostRun = Math.random().toString(36).slice(2, 10);   // ny for hver gang siden er åbnet
+let _mpBroadcastTimer = null;
+function _mpBroadcastSoon() { if (_mpBroadcastTimer) return; _mpBroadcastTimer = setTimeout(() => { _mpBroadcastTimer = null; mpBroadcast(); }, 1000); }
 let _mpHostRunSeen = '';
 let _mpHostStarted = false;      // klient: værten siger spillet er i gang
 let _mpPendingClaim = null;      // klient: plads-anmodning der venter på værtens bekræftelse
@@ -20237,10 +20629,14 @@ function mpBroadcast() {
             activeTurnTimerId:_activeTurnTimerId,
             gameStartedAt:_gameSession.startedAt || 0,
             startingPlayerId:_gameSession.startingPlayerId || null,
-            gameLog:Array.isArray(_gameSession.events) ? _gameSession.events : [],
-            dayNight: gameDayNight
+            gameLog:Array.isArray(_gameSession.events) ? _gameSession.events.slice(-150) : [],
+            dayNight: gameDayNight,
+            epoch: _mpEpoch,
+            tableRev: _mpTableRev,
+            hostSince: _mpHostSince
         },
         seq: ++_stateSeq,
+        sentAt: Date.now(),
         _sender: _mpClientId
     };
     // Klienterne skal kunne se om spillet er i gang (så en sen spiller kommer ind),
@@ -20250,7 +20646,10 @@ function mpBroadcast() {
     data.gameConfig.started = !!_mpStarted;
     data.gameConfig.hostRun = _mpHostRun;
     data.players.forEach((p, i) => { if (p.claimedBy && i > 0) p.idleMs = Math.max(0, Math.round(_mpSeatIdle(gamePlayers[i]) || 0)); else delete p.idleMs; });
-    try { _mpClient.publish('mtghelper/' + _mpCode + '/state', JSON.stringify(data), { qos: 0 }); } catch(e) {}
+    // retain: brokeren gemmer den seneste tilstand og giver den straks til en
+    // der joiner - også hvis værtens telefon lige er låst i det øjeblik.
+    try { _mpClient.publish(_mpTopic(), JSON.stringify(data), { qos: 1, retain: true }); } catch(e) {}
+    _mpSaveHostSoon();
 }
 
 const _mpJoinedClients = new Set();
@@ -20284,8 +20683,10 @@ setInterval(() => {
     });
 }, 5000);
 
-// Pladser holdes reserveret i 5 minutter, så man kan nå at komme tilbage
-const MP_RESERVE_MS = 5 * 60 * 1000;   // plads gemmes så længe
+// Pladser holdes reserveret i 30 minutter, så man kan nå at komme tilbage.
+// (Var 5 min.: en telefon der lå låst i en lang tur, mistede sin plads.)
+// En anden kan stadig overtage en "væk"-plads efter 25 sek., hvis det er nødvendigt.
+const MP_RESERVE_MS = 30 * 60 * 1000;  // plads gemmes så længe
 const MP_OFFLINE_MS = 25 * 1000;       // regnes som væk efter dette
 
 // Hvor længe har en plads været væk? Klienten bruger værtens tal (værten har set
@@ -20315,7 +20716,7 @@ function _mpSweepStaleClaims() {
         const idle = _mpSeatIdle(p);
         if (idle != null && idle > MP_RESERVE_MS) {
             p.claimedBy = null; changed = true;
-            toast(`${p.name}’s seat was released after 5 min.`, '#e67e22');
+            toast(`${p.name}’s seat was released after 30 min. away`, '#e67e22');
         }
     });
     if (changed) { renderBoard(); mpBroadcast(); }
@@ -20463,24 +20864,34 @@ function mpConfirmSetup() {
         mpPopulateClientSetup(gamePlayers.length);
         return;
     }
-    mpMyPlayer = _mpPickedSlot;
-    if (gamePlayers[mpMyPlayer]) {
-        gamePlayers[mpMyPlayer].claimedBy = _mpClientId;
-        gamePlayers[mpMyPlayer].name  = name;
-        gamePlayers[mpMyPlayer].color = _mpPickedColor;
-        gamePlayers[mpMyPlayer].bg    = _mpPickedBg || '';
-        gamePlayers[mpMyPlayer].ready = true;
+    _mpClaimSeat(_mpPickedSlot, name, _mpPickedColor, _mpPickedBg || '');
+    _mpShowPanel('client');
+}
+// Fælles for "I'm ready" og for at tage sin plads igen efter en genindlæsning.
+function _mpClaimSeat(slot, name, color, bg) {
+    mpMyPlayer = slot;
+    if (gamePlayers[slot]) {
+        gamePlayers[slot].claimedBy = _mpClientId;
+        gamePlayers[slot].name  = name;
+        gamePlayers[slot].color = color;
+        gamePlayers[slot].bg    = bg || '';
+        gamePlayers[slot].ready = true;
     }
     _mpInGameShown = false;
-    _mpPendingClaim = { slot:_mpPickedSlot, name, color:_mpPickedColor, bg:_mpPickedBg||'', tries:0 };
-    _mpMine = { name, color:_mpPickedColor, bg:_mpPickedBg||'' };
+    _mpPendingClaim = { slot, name, color, bg: bg || '', tries:0 };
+    _mpMine = { name, color, bg: bg || '' };
+    _mpSaveMe();
     _mpSendClaim();
     clearInterval(_mpClaimIv); _mpClaimIv = setInterval(_mpSendClaim, 2000);
-    document.getElementById('mp-client-status').innerHTML =
-        `Joining as <b>${_safeHTML(name)}</b> (Player ${mpMyPlayer + 1})…<br>
+    const st = document.getElementById('mp-client-status');
+    if (st) st.innerHTML = `Joining as <b>${_safeHTML(name)}</b> (Player ${slot + 1})…<br>
          <span style="font-size:12px;">⏳ Waiting for the host to confirm</span>`;
-    _mpShowPanel('client');
     renderBoard();
+}
+function _mpSaveMe() {
+    const me = gamePlayers[mpMyPlayer];
+    if (mpMode !== 'client' || !me || !_mpCode) return;
+    _mpStore(MP_ME_KEY, { code:_mpCode, slot:mpMyPlayer, name:me.name, color:me.color, bg:me.bg || '' });
 }
 
 // ── Klient: er min plads bekræftet af værten? ──────────────────
@@ -20491,7 +20902,12 @@ function _mpSendClaim() {
     if (!c) return;
     c.tries++;
     mpSendEvent({ type:'claim', slot:c.slot, name:c.name, color:c.color, bg:c.bg, ready:true });
-    if (c.tries >= 15) {
+    if (c.tries === 6) {
+        const el = document.getElementById('mp-client-status');
+        if (el) el.innerHTML = `Joining as <b>${_safeHTML(c.name)}</b> (Player ${c.slot + 1})…<br>
+            <span style="font-size:12px;">⏳ The host’s phone has not answered yet — ask the host to open the app. It keeps trying.</span>`;
+    }
+    if (c.tries >= 45) {
         _mpStopClaim();
         const el = document.getElementById('mp-client-status');
         if (el) el.innerHTML = `The host did not answer.<br><span style="font-size:12px;">Check that the host still has the game open, then tap “Leave session” and join again.</span>`;
@@ -20512,6 +20928,7 @@ function _mpEnterGame(message) {
 let _mpInGameShown = false;
 function _mpSeatConfirmed(name, returning) {
     _mpStopClaim();
+    _mpSaveMe();
     const el = document.getElementById('mp-client-status');
     if (el) el.innerHTML = `You are playing as <b>${_safeHTML(name || 'Player')}</b> (Player ${mpMyPlayer + 1})` +
         (_mpHostStarted ? '' : `<br><span style="font-size:12px;">⏳ Waiting for everyone to be ready…</span>`);
@@ -20593,6 +21010,7 @@ function _mpCheckAllReady() {
 function mpStartGame() {
     if (mpMode !== 'host') return;
     _mpStarted = true;
+    _mpNewEpoch();
     _beginGameSession();
     _resetTimersForNewGame();
     mpBroadcast();
@@ -20632,7 +21050,7 @@ function mpUpdateHostJoinStatus() {
         : `${n} player${n !== 1 ? 's' : ''} joined`;
 }
 
-function mpApplyState(data) {
+function mpApplyState(data, retained) {
     // Håndter enkelt-events
     if (data.type === 'requestState') {
         if (mpMode === 'host') {
@@ -20644,8 +21062,41 @@ function mpApplyState(data) {
         }
         return;
     }
-    if (data.type === 'hb') return;
+    if (data.type === 'hb') {
+        // Hjerteslag med afsenderens egne tal. Tages kun imod, hvis de er nyere.
+        let changed = false;
+        (Array.isArray(data.snaps) ? data.snaps : []).forEach(s => { if (s && _mpTakeSnap(s, data.epoch, data._sender)) changed = true; });
+        if (data.table && (Number(data.epoch) || 0) === _mpEpoch && _mpTakeTable(data.table)) changed = true;
+        if (changed) {
+            renderBoard(); if (_cntPid) renderCounters();
+            if (mpMode === 'host') _mpBroadcastSoon();
+        }
+        return;
+    }
     if (data.type === 'gameStart') { _mpStartGameLocal(); return; }
+    if (data.type === 'newGame') {
+        if (mpMode !== 'host') return;
+        const who = gamePlayers.find(x => x.claimedBy === data._sender);
+        quickReset();
+        toast(`${who ? who.name : 'A player'} started a new game`, '#555e7a');
+        return;
+    }
+    if (data.type === 'hostLeft') {
+        if (mpMode !== 'client') return;
+        if (gamePlayers[0]?.claimedBy && data._sender !== gamePlayers[0].claimedBy) return;
+        mpDisconnect();
+        ['mtg_mp_room', 'mtg_mp_role', MP_ME_KEY].forEach(k => _mpStore(k, null));
+        mpShowIdle();
+        closeMpModal();
+        renderBoard();
+        toast('The host ended the online game — you are playing offline now', '#e67e22');
+        return;
+    }
+    // Fælles bord: en ændring med et ældre versionsnummer er allerede overhalet.
+    if ((data.type === 'dayNight' || data.type === 'setFlag') && typeof data.trev === 'number') {
+        if (data.trev < _mpTableRev) return;
+        _mpTableRev = data.trev;
+    }
     if (data.type === 'dayNight') {
         setDayNight(data.v, true);
         if (mpMode === 'host') mpBroadcast();
@@ -20707,7 +21158,10 @@ function mpApplyState(data) {
     }
     if (data.type === 'setBg') {
         const t = gamePlayers.find(x => x.id === data.id);
-        if (t) { t.bg = data.bg; renderBoard(); if (_cntPid) renderCounters(); }
+        if (!t) return;
+        if (data.snap) { if (!_mpTakeSnap(data.snap, data.epoch, data._sender)) return; }
+        else t.bg = data.bg;
+        renderBoard(); if (_cntPid) renderCounters();
         return;
     }
     // ── Værtens ansvar: pladser og spillerdata ──
@@ -20751,8 +21205,10 @@ function mpApplyState(data) {
         if (mpMode !== 'host') return;
         const p = gamePlayers.find(x => x.id === data.id);
         if (p && (!p.claimedBy || p.claimedBy === data._sender)) {
-            if (data.name)  p.name  = data.name;
-            if (data.color) p.color = data.color;
+            if (!(data.snap && _mpTakeSnap(data.snap, data.epoch, data._sender))) {
+                if (data.name)  p.name  = data.name;
+                if (data.color) p.color = data.color;
+            }
             renderBoard(); mpBroadcast();
         }
         return;
@@ -20774,11 +21230,18 @@ function mpApplyState(data) {
     if (data.type === 'adj') {
         const p = gamePlayers.find(x => x.id === data.id);
         if (!p) return;
+        if (data.snap) {
+            // Nyt format: hele tal + versionsnummer. Er det en gammel eller dobbelt
+            // besked, er tallene allerede vist - så sker der intet.
+            if (!_mpTakeSnap(data.snap, data.epoch, data._sender)) return;
+            if (mpMode === 'host') _mpBroadcastSoon();
+        } else {
         if (data.f === 'life')   p.life += data.amt;
         if (data.f === 'poison') p.poison = Math.max(0, p.poison + data.amt);
         if (data.f === 'tax')    p.tax    = Math.max(0, p.tax + data.amt);
         if (data.f === 'cmd')  { p.cmdDmg[data.sid] = Math.max(0, (p.cmdDmg[data.sid]||0) + (data.cd||0)); p.life += (data.ld||0); }
         if (data.f === 'cnt')  { if (!p.cnt) p.cnt = {}; p.cnt[data.key] = Math.max(0, (p.cnt[data.key]||0) + data.amt); }
+        }
         if (data.f === 'life') _logGameEvent('life',p.id,data.amt,{value:p.life});
         if (data.f === 'poison') _logGameEvent('poison',p.id,data.amt,{value:p.poison});
         if (data.f === 'tax') _logGameEvent('tax',p.id,data.amt,{value:p.tax});
@@ -20823,6 +21286,10 @@ function mpApplyState(data) {
         return;
     }
     if (!data.players) return;
+    // To værter i samme rum (fx "Start the game as host", mens den rigtige vært
+    // havde låst telefonen)? Den der har været vært længst, fortsætter.
+    if (mpMode === 'host') { _mpOtherHost(data, retained); return; }
+    if (mpMode !== 'client') return;
     const hostRun = data.gameConfig && data.gameConfig.hostRun;
     if (hostRun && hostRun !== _mpHostRunSeen) { _mpHostRunSeen = hostRun; _lastSeqSeen = -1; }
     // Ignorér gamle/forsinkede tilstande
@@ -20830,9 +21297,24 @@ function mpApplyState(data) {
         if (data.seq <= _lastSeqSeen) return;
         _lastSeqSeen = data.seq;
     }
-    _lastHostState = Date.now(); _hostGoneWarned = false;
-    clearTimeout(_mpWaitTimer);
+    // En gemt (retained) tilstand kan være gammel: værten er måske ikke vågen.
+    const fresh = !retained || (Number(data.sentAt) > 0 && Math.abs(Date.now() - Number(data.sentAt)) < 30000);
+    if (fresh) { _lastHostState = Date.now(); _hostGoneWarned = false; clearTimeout(_mpWaitTimer); }
     _mpReceiving = true;
+
+    // Hvilket spil hører værtens tal til? Nyere spil: tag alt. Samme spil: tag
+    // kun pladser hvor værten har den nyeste version. Ældre (værten har mistet
+    // spillet): behold vores egne tal og send dem til værten.
+    const hEpoch = Number(data.gameConfig?.epoch) || 0;
+    const hadGame = _mpEpoch > 0;
+    let numbers = 'seat';
+    if (hEpoch > _mpEpoch) { numbers = 'all'; _mpEpoch = hEpoch; }
+    else if (hEpoch < _mpEpoch) numbers = 'keep';
+    let pushMine = numbers === 'keep';
+    const hostTrev = Number(data.gameConfig?.tableRev) || 0;
+    const takeTable = numbers === 'all' || (numbers === 'seat' && hostTrev >= _mpTableRev);
+    if (takeTable) _mpTableRev = hostTrev; else if (_mpTableRev > 0) pushMine = true;
+    let afterLoop = null;
 
     if (data.gameConfig) {
         const { playerCount, format, startLife: sl, activeTurnTimerId, gameStartedAt, startingPlayerId, gameLog } = data.gameConfig;
@@ -20842,7 +21324,7 @@ function mpApplyState(data) {
         _gameSession.startingPlayerId = Number(startingPlayerId) || null;
         if (Array.isArray(gameLog)) _gameSession.events = gameLog.map(event=>({...event}));
         _mpHostStarted = !!data.gameConfig.started;
-        if (typeof data.gameConfig.dayNight === 'string') setDayNight(data.gameConfig.dayNight, true);
+        if (takeTable && typeof data.gameConfig.dayNight === 'string') setDayNight(data.gameConfig.dayNight, true);
         // Byg spillerlisten fra værtens data — uden at nulstille noget
         if (gamePlayers.length !== data.players.length) {
             gamePlayers = data.players.map(p => ({
@@ -20851,19 +21333,25 @@ function mpApplyState(data) {
                 cmdDmg: p.cmdDmg || {}, claimedBy: p.claimedBy || null,
                 cnt: p.cnt || { energy:0, exp:0, rad:0 }, flags: p.flags || {}, bg: p.bg || '',
                 timer: p.timer || { duration:0, remaining:0, running:false, endsAt:0, alerted:false },
-                ready: !!p.ready, idleMs: Number(p.idleMs) || 0
+                ready: !!p.ready, idleMs: Number(p.idleMs) || 0, rev: Number(p.rev) || 0
             }));
             playerDisplayOrder = [];
+            if (numbers === 'keep') { numbers = 'all'; pushMine = false; }   // vi havde ingen tal at beholde
         }
         document.getElementById('view-play')?.classList.remove('setup-mode');
 
         // Genoptag automatisk min gamle plads (samme enhed = samme gemte id)
         if (mpMyPlayer === -1 && !_mpPendingClaim) {
             const mine = data.players.findIndex(pl => pl.claimedBy === _mpClientId);
+            const saved = _mpRead(MP_ME_KEY);
+            const back = saved && saved.code === _mpCode && saved.slot > 0 ? data.players[saved.slot] : null;
             if (mine >= 0) {
                 mpMyPlayer = mine;
                 _mpMine = { name: data.players[mine].name, color: data.players[mine].color, bg: data.players[mine].bg || '' };
                 _mpSeatConfirmed(data.players[mine].name, true);
+            } else if (back && !back.claimedBy) {
+                // Pladsen er blevet frigivet, mens vi var væk - tag den selv igen.
+                afterLoop = () => { _mpClaimSeat(saved.slot, saved.name || back.name, saved.color || back.color, saved.bg || ''); toast('Taking your seat back…', '#555e7a'); };
             } else if (mpMode === 'client') {
                 mpPopulateClientSetup(playerCount);
             }
@@ -20875,44 +21363,85 @@ function mpApplyState(data) {
         if (!gamePlayers[i]) return;
         const old = gamePlayers[i];
         const pid = old.id;
-
-        // Beregn diffs FØR vi overskriver
-        const lifeDiff   = p.life   - old.life;
-        const poisonDiff = p.poison - old.poison;
-        const taxDiff    = p.tax    - old.tax;
-        let cmdDiff = 0;
-        if (p.cmdDmg) Object.keys(p.cmdDmg).forEach(sid => {
-            cmdDiff += (p.cmdDmg[sid] || 0) - (old.cmdDmg?.[sid] || 0);
-        });
-
-        // Opdater state
-        gamePlayers[i].life   = p.life;
-        gamePlayers[i].poison = p.poison;
-        gamePlayers[i].tax    = p.tax;
-        gamePlayers[i].dead   = p.dead;
-        gamePlayers[i].cmdDmg = p.cmdDmg || {};
-        gamePlayers[i].name   = p.name;
-        gamePlayers[i].color  = p.color;
-        gamePlayers[i].claimedBy = p.claimedBy || null;
-        gamePlayers[i].cnt   = p.cnt || gamePlayers[i].cnt || { energy:0, exp:0, rad:0 };
-        gamePlayers[i].flags = p.flags || {};
-        gamePlayers[i].bg    = p.bg || '';
-        gamePlayers[i].timer = p.timer || gamePlayers[i].timer || { duration:0, remaining:0, running:false, endsAt:0, alerted:false };
-        gamePlayers[i].ready = !!p.ready;
-        gamePlayers[i].idleMs = Number(p.idleMs) || 0;
-
-        // Samle akkumulatorer — vises EFTER renderBoard så DOM eksisterer
-        if (poisonDiff !== 0) pendingAccums.push([pid, poisonDiff, 'poison']);
-        if (taxDiff    !== 0) pendingAccums.push([pid, taxDiff,    'tax']);
-        if (cmdDiff    !== 0) pendingAccums.push([pid, cmdDiff,    'cmd']);
-        if (lifeDiff   !== 0 && cmdDiff === 0) pendingAccums.push([pid, lifeDiff, 'life']);
+        const hostRev = Number(p.rev) || 0;
+        const take = numbers === 'all' || (numbers === 'seat' && hostRev >= (old.rev || 0));
+        if (take) {
+            // Beregn diffs FØR vi overskriver
+            const lifeDiff   = p.life   - old.life;
+            const poisonDiff = p.poison - old.poison;
+            const taxDiff    = p.tax    - old.tax;
+            let cmdDiff = 0;
+            if (p.cmdDmg) Object.keys(p.cmdDmg).forEach(sid => {
+                cmdDiff += (p.cmdDmg[sid] || 0) - (old.cmdDmg?.[sid] || 0);
+            });
+            old.life   = p.life;
+            old.poison = p.poison;
+            old.tax    = p.tax;
+            old.dead   = p.dead;
+            old.cmdDmg = p.cmdDmg || {};
+            old.cnt    = p.cnt || old.cnt || { energy:0, exp:0, rad:0 };
+            old.name   = p.name;
+            old.color  = p.color;
+            old.bg     = p.bg || '';
+            old.rev    = hostRev;
+            // Samle akkumulatorer — vises EFTER renderBoard så DOM eksisterer
+            if (numbers !== 'all' || hadGame) {
+                if (poisonDiff !== 0) pendingAccums.push([pid, poisonDiff, 'poison']);
+                if (taxDiff    !== 0) pendingAccums.push([pid, taxDiff,    'tax']);
+                if (cmdDiff    !== 0) pendingAccums.push([pid, cmdDiff,    'cmd']);
+                if (lifeDiff   !== 0 && cmdDiff === 0) pendingAccums.push([pid, lifeDiff, 'life']);
+            }
+        } else if (_mpOwnsSeat(old) || old.claimedBy === _mpClientId) {
+            pushMine = true;                       // værten er bagud på min plads
+        }
+        // Det der kun værten bestemmer
+        old.claimedBy = p.claimedBy || null;
+        if (takeTable) old.flags = p.flags || {};
+        old.timer = p.timer || old.timer || { duration:0, remaining:0, running:false, endsAt:0, alerted:false };
+        old.ready = !!p.ready;
+        old.idleMs = Number(p.idleMs) || 0;
     });
+    if (numbers === 'all' && hadGame && _mpHostStarted && _mpInGameShown) { revealBoard(); toast('New game — good luck! ⚔️'); }
     renderBoard();
+    pendingAccums.forEach(([pid, amt, type]) => showAccum(pid, amt, type));    renderBoard();
     pendingAccums.forEach(([pid, amt, type]) => showAccum(pid, amt, type));
     _mpReceiving = false;
+    if (afterLoop) afterLoop();
     if (mpMode === 'client') _mpCheckMySeat(data.players);
-
+    if (pushMine) _mpSendMineSoon();
 }
+
+function _mpOtherHost(data, retained) {
+    if (data._sender === _mpClientId) return;
+    const theirs = Number(data.gameConfig?.hostSince) || 0;
+    const fresh = !retained || (Number(data.sentAt) > 0 && Date.now() - Number(data.sentAt) < 120000);
+    const theyWin = fresh && theirs > 0 && (theirs < _mpHostSince || (theirs === _mpHostSince && String(data._sender) < _mpClientId));
+    if (!theyWin) { if (!retained) mpBroadcast(); return; }
+    // Træd tilbage og bliv spiller i den anden værts spil.
+    clearInterval(_mpSweepIv); _mpSweepIv = null;
+    mpMode = 'client'; mpMyPlayer = -1; _mpStarted = false; _mpSetupInitedFor = '';
+    _mpEpoch = 0; _mpEpochOwned = false; _mpTableRev = 0; _lastSeqSeen = -1; _mpHostRunSeen = '';
+    _mpStore('mtg_mp_role', 'client'); _mpStore(MP_HOST_KEY, null);
+    mpUpdateBtn();
+    toast('Another phone is already hosting this game — you joined it as a player', '#e67e22');
+    mpApplyState(data, retained);
+    openMpModal();
+}
+
+// ── Kom selv tilbage i spillet ────────────────
+// Genindlæses appen (iPhone gør det ofte med en app i baggrunden), forbinder
+// den igen af sig selv, hvis man var i et online-spil inden for de sidste 6 timer.
+(function _mpAutoResume() {
+    let code, at;
+    try { code = localStorage.getItem('mtg_mp_room'); at = +localStorage.getItem('mh_mp_active_at') || 0; } catch (e) { return; }
+    if (!code || !at || Date.now() - at > 6 * 3600e3) return;
+    if (/^#mp=/.test(location.hash)) return;     // et invitationslink tager over
+    setTimeout(() => {
+        if (mpMode !== 'local') return;
+        toast(`Reconnecting to online game ${code}…`, '#555e7a');
+        mpResumeLast({ quiet: true });
+    }, 700);
+})();
 
 // ═══════════════════════════════════════════════
 //  SET BROWSER
@@ -21238,6 +21767,7 @@ function showAccum(id, amt, type) {
         <div id="mp-panel-join" style="display:none;">
             <div style="font-size:15px;color:var(--muted);margin-bottom:16px;">Enter the 6-digit code from the host:</div>
             <input id="mp-join-input" maxlength="6" placeholder="ABC123"
+                autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" onkeydown="if(event.key==='Enter')mpJoin()"
                 style="width:100%;text-align:center;font-size:28px;font-weight:800;letter-spacing:8px;text-transform:uppercase;
                        padding:14px;margin-bottom:16px;border-radius:12px;border:2px solid var(--border-lit);
                        background:var(--bg-input);color:var(--text);"
@@ -21339,7 +21869,7 @@ function showAccum(id, amt, type) {
             <button id="mp-host-ready-btn" class="app-btn btn-green" style="width:100%;margin-bottom:8px;font-size:16px;font-weight:800;"
                     onclick="mpHostReady()">✓ I’m ready</button>
             <button class="app-btn btn-dark" style="width:100%;margin-bottom:10px;font-size:14px;" onclick="mpForceStart()">▶ Start without waiting</button>
-            <button class="app-btn btn-red" style="width:100%;" onclick="mpDisconnect()">End session</button>
+            <button class="app-btn btn-red" style="width:100%;" onclick="mpLeaveGame()">End online game</button>
         </div>
 
         <!-- Panel: client opsætning (vælg plads, navn, farve) -->
@@ -21382,7 +21912,7 @@ function showAccum(id, amt, type) {
             </div>
 
             <button class="app-btn btn-green" style="width:100%;margin-bottom:10px;font-size:16px;font-weight:800;" onclick="mpConfirmSetup()">✓ I’m ready</button>
-            <button class="app-btn btn-dark" style="width:100%;" onclick="mpDisconnect()">End connection</button>
+            <button class="app-btn btn-dark" style="width:100%;" onclick="mpLeaveGame()">Leave online game</button>
         </div>
 
         <!-- Panel: client (allerede i spil — vises ved genaabning af modal) -->
@@ -21392,7 +21922,28 @@ function showAccum(id, amt, type) {
                 <div style="font-size:16px;font-weight:700;color:#5dcc7a;">Connected!</div>
                 <div id="mp-client-status" style="font-size:13px;color:var(--muted);margin-top:6px;"></div>
             </div>
-            <button class="app-btn btn-red" style="width:100%;" onclick="mpDisconnect()">Leave session</button>
+            <button class="app-btn btn-red" style="width:100%;" onclick="mpLeaveGame()">Leave online game</button>
+        </div>
+
+        <!-- Panel: i et online-spil (status, inviter, forlad) -->
+        <div id="mp-panel-live" style="display:none;">
+            <div class="mp-live-card">
+                <div class="mp-live-top">
+                    <span id="mp-live-dot" class="mp-live-dot on"></span>
+                    <strong id="mp-live-state">Online</strong>
+                    <span class="mp-live-code">Code <b id="mp-live-code"></b></span>
+                </div>
+                <div id="mp-live-role" class="mp-live-role"></div>
+                <div id="mp-live-players" class="mp-live-players"></div>
+            </div>
+            <div class="mp-live-actions">
+                <button class="app-btn btn-dark" onclick="mpLiveInvite()"><i class="fa-solid fa-user-plus"></i> Invite players</button>
+                <button id="mp-live-settings-btn" class="app-btn btn-dark" onclick="mpShowHost()"><i class="fa-solid fa-sliders"></i> Game settings</button>
+                <button class="app-btn btn-dark" onclick="mpReconnectNow()"><i class="fa-solid fa-rotate"></i> Reconnect now</button>
+                <button id="mp-live-leave-btn" class="app-btn btn-red" onclick="mpLeaveGame()"><i class="fa-solid fa-right-from-bracket"></i> Leave online game</button>
+            </div>
+            <div class="mp-live-note">Leaving keeps the table on your phone, so you can carry on offline.
+                If your phone loses the connection, the app reconnects by itself and keeps your seat.</div>
         </div>
     </div>
 </div>
