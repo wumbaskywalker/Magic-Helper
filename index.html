@@ -7728,6 +7728,32 @@ body.mp-spectator #life-gesture-guide,
 body.mp-spectator #undo-btn,
 body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 
+
+/* ── v8.48: QR-scanner til at joine inde i appen ──────────────────────── */
+.mp-qr-scan-btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.mp-qr-scan-hint { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.45; margin-bottom: 14px; }
+.mp-join-or { display: flex; align-items: center; gap: 10px; margin: 4px 0 14px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.mp-join-or::before, .mp-join-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.mp-qr-scan {
+    position: fixed; inset: 0; z-index: 10000; background: rgba(6,8,14,.97);
+    flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+}
+.mp-qr-scan-title { font-size: 16px; font-weight: 800; color: var(--text); text-align: center; }
+.mp-qr-scan-view {
+    position: relative; width: min(82vw, 340px); aspect-ratio: 1; border-radius: 22px; overflow: hidden;
+    background: #000; box-shadow: 0 10px 40px rgba(0,0,0,.6), 0 0 0 1px rgba(201,168,76,.25);
+}
+.mp-qr-scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mp-qr-scan-frame { position: absolute; inset: 16%; pointer-events: none; }
+.mp-qr-scan-frame span { position: absolute; width: 34px; height: 34px; border: 4px solid #c9a84c; }
+.mp-qr-scan-frame span:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; }
+.mp-qr-scan-frame span:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 10px; }
+.mp-qr-scan-frame span:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; }
+.mp-qr-scan-frame span:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
+.mp-qr-scan-status { min-height: 38px; max-width: 340px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.45; }
+.mp-qr-scan-status.bad { color: #ff9d8f; }
+
 </style>
 </head>
 <body>
@@ -7818,6 +7844,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.48</span> — Join by scanning the host’s QR code inside the app (Connect → Join → Scan the host’s QR code). The camera opens right here, so you stay in the version on your home screen instead of ending up in a new Safari page</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.47</span> — Online games: the host can kick a player (Online → Kick). The phone is disconnected and cannot join that game again; the seat stays at the table and the host controls it. New spectator screen: join from a tablet, laptop or TV and tap “Just watch” to show the whole table without taking a seat, with an upright layout for a standing screen</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.46</span> — Online games are far steadier: every phone owns the numbers on its own seat, so life totals no longer jump back when a message is lost or the host’s phone has been locked. The app reconnects by itself after the screen lock, a lost network or a reload, and takes your seat back. Joining shows the table at once, even if the host’s phone is asleep, and room codes no longer mix up 0/O and 1/I. New: tap Online in the game bar to see who is connected and to leave the online game (the host ends it for everyone). Restart in an online game starts a new game for the whole table, and the host controls seats that have no phone</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.45</span> — Game table: Day / Night for the whole table (Tools), Treasure tokens and a mana pool in each player’s drawer. The sample hand now uses the London mulligan and counts your mulligans. Decks get a Commander check: 100 cards, one of each, and color identity. Sound can be switched off (Tools or Info). Fixed: buttons on cards with quotation marks in the name (Henzie “Toolbox” Torre) work again, and a safety fix for shared collection links</div>
@@ -12903,7 +12930,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.47 · Arcane';
+const APP_VERSION = '8.48 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
@@ -19947,6 +19974,7 @@ function _mpShowPanel(name) {
     });
 }
 function mpShowIdle() {
+    try { if (_qrStream || _qrTimer) mpStopQRScan(); } catch (e) {}
     _mpShowPanel('idle');
     const last = localStorage.getItem('mtg_mp_room');
     const btn = document.getElementById('mp-resume-btn');
@@ -20019,6 +20047,136 @@ function mpBecomeHost() {
     _mpConnect(code, 'host');
 }
 function mpShowJoin()        { _mpShowPanel('join'); }
+
+// ── Join ved at scanne QR-koden inde i appen ──
+// På iPhone åbner et link fra kamera-appen altid Safari - aldrig den version af
+// appen, der ligger på hjemmeskærmen. Derfor kan man scanne koden her i stedet.
+// iPhone har ikke BarcodeDetector, så der bruges jsQR (hentes første gang og
+// gemmes derefter af service workeren). Chrome/Android bruger den indbyggede.
+const MP_JSQR_URLS = ['https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
+                      'https://unpkg.com/jsqr@1.4.0/dist/jsQR.js'];
+let _qrStream = null, _qrTimer = null, _qrDetector = null, _qrRun = 0, _qrJsPromise = null;
+function _qrLoadJsQR() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    if (_qrJsPromise) return _qrJsPromise;
+    _qrJsPromise = (async () => {
+        for (const src of MP_JSQR_URLS) {
+            try {
+                await new Promise((resolve, reject) => {
+                    const sc = document.createElement('script');
+                    sc.src = src; sc.onload = resolve; sc.onerror = reject;
+                    document.head.appendChild(sc); setTimeout(reject, 12000);
+                });
+                if (window.jsQR) return window.jsQR;
+            } catch (e) {}
+        }
+        _qrJsPromise = null;
+        throw new Error('jsQR unavailable');
+    })();
+    return _qrJsPromise;
+}
+// Finder rumkoden i det scannede: invitationslinket (…#mp=ABC123) eller bare koden.
+function _mpCodeFromText(text) {
+    const s = String(text || '').trim();
+    const m = s.match(/[#?&]mp=([A-Za-z0-9]{4,8})\b/);
+    if (m) return m[1].toUpperCase();
+    return /^[A-Za-z0-9]{4,8}$/.test(s) ? s.toUpperCase() : '';
+}
+function _qrStatus(t, bad) {
+    const el = document.getElementById('mp-qr-status');
+    if (el) { el.textContent = t; el.classList.toggle('bad', !!bad); }
+}
+async function mpScanQR() {
+    const run = ++_qrRun;
+    const box = document.getElementById('mp-qr-scan');
+    const video = document.getElementById('mp-qr-video');
+    box.style.display = 'flex';
+    _qrStatus('Starting the camera…');
+    // Kortscannerens kamera skal være slukket - en telefon giver kun ét kamera ad gangen.
+    if (typeof videoStream !== 'undefined' && videoStream) stopCamera();
+    if (!navigator.mediaDevices?.getUserMedia) {
+        _qrStatus('This browser cannot use the camera here — type the code instead', true);
+        return;
+    }
+    try {
+        _qrStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+        });
+    } catch (e) {
+        if (run !== _qrRun) return;
+        _qrStatus(e && e.name === 'NotAllowedError'
+            ? 'Camera access was denied. Allow the camera for Magic Helper (Settings → Safari → Camera), or type the code'
+            : 'The camera could not be started — type the code instead', true);
+        return;
+    }
+    if (run !== _qrRun) { _qrStream.getTracks().forEach(t => t.stop()); _qrStream = null; return; }
+    video.srcObject = _qrStream;
+    try { await video.play(); } catch (e) {}
+
+    let detect = null;
+    try {
+        if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+            _qrDetector = _qrDetector || new BarcodeDetector({ formats: ['qr_code'] });
+            detect = async () => (await _qrDetector.detect(video))[0]?.rawValue || '';
+        }
+    } catch (e) { detect = null; }
+    if (!detect) {
+        try {
+            const jsQR = await _qrLoadJsQR();
+            const cv = document.createElement('canvas');
+            const ctx = cv.getContext('2d', { willReadFrequently: true });
+            detect = async () => {
+                const vw = video.videoWidth, vh = video.videoHeight;
+                if (!vw || !vh) return '';
+                // Midten af billedet i højst 720 px: hurtigt nok på en telefon
+                const side = Math.min(vw, vh), sc = Math.min(1, 720 / side);
+                cv.width = Math.round(side * sc); cv.height = cv.width;
+                ctx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, cv.width, cv.height);
+                const img = ctx.getImageData(0, 0, cv.width, cv.height);
+                return jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data || '';
+            };
+        } catch (e) {
+            if (run !== _qrRun) return;
+            _qrStatus('The QR reader could not be loaded — check the internet connection, or type the code', true);
+            return;
+        }
+    }
+    if (run !== _qrRun) return;
+    _qrStatus('Looking for the QR code…');
+    let busy = false, warnedAt = 0;
+    _qrTimer = setInterval(async () => {
+        if (busy || run !== _qrRun) return;
+        busy = true;
+        try {
+            const text = await detect();
+            if (text && run === _qrRun) {
+                const code = _mpCodeFromText(text);
+                if (code) {
+                    vib([30, 40, 30]);
+                    mpStopQRScan();
+                    document.getElementById('mp-join-input').value = code;
+                    toast('Code ' + code + ' found — joining…');
+                    mpJoin();
+                } else if (Date.now() - warnedAt > 2500) {
+                    warnedAt = Date.now();
+                    _qrStatus('That QR code is not a Magic Helper game — scan the one on the host’s screen', true);
+                }
+            }
+        } catch (e) {}
+        busy = false;
+    }, 180);
+}
+function mpStopQRScan() {
+    _qrRun++;
+    clearInterval(_qrTimer); _qrTimer = null;
+    if (_qrStream) { _qrStream.getTracks().forEach(t => t.stop()); _qrStream = null; }
+    const video = document.getElementById('mp-qr-video');
+    if (video) video.srcObject = null;
+    const box = document.getElementById('mp-qr-scan');
+    if (box) box.style.display = 'none';
+}
+// Appen lægges i baggrunden: sluk kameraet (iPhone stopper det alligevel).
+document.addEventListener('visibilitychange', () => { if (document.hidden && _qrStream) mpStopQRScan(); });
 function mpShowHost() {
     _mpShowPanel('host'); _mpHostRefreshSelectors(); mpUpdateReadyList();
     const pv = document.getElementById('mp-host-bg-preview');
@@ -21815,6 +21973,17 @@ function showAccum(id, amt, type) {
 </div>
 
 <!-- ══ MULTIPLAYER MODAL ══ -->
+<!-- QR-scanner til at joine inde i appen (v8.48) -->
+<div id="mp-qr-scan" class="mp-qr-scan" style="display:none;" role="dialog" aria-modal="true" aria-label="Scan the host’s QR code">
+    <div class="mp-qr-scan-title">Point the camera at the host’s QR code</div>
+    <div class="mp-qr-scan-view">
+        <video id="mp-qr-video" playsinline muted autoplay></video>
+        <div class="mp-qr-scan-frame"><span></span><span></span><span></span><span></span></div>
+    </div>
+    <div id="mp-qr-status" class="mp-qr-scan-status">Starting the camera…</div>
+    <button class="app-btn btn-dark" style="width:100%;max-width:340px;" onclick="mpStopQRScan()">Cancel</button>
+</div>
+
 <div id="mp-modal" style="display:none;position:fixed;inset:0;background:rgba(12,14,24,.96);z-index:9998;overflow-y:auto;padding:24px 20px;">
     <div class="mp-sheet" style="max-width:400px;margin:0 auto;">
         <div class="mp-sheet-glow" aria-hidden="true"></div>
@@ -21873,6 +22042,11 @@ function showAccum(id, amt, type) {
 
         <!-- Panel: indtast kode -->
         <div id="mp-panel-join" style="display:none;">
+            <button class="app-btn mp-qr-scan-btn" style="width:100%;margin-bottom:8px;" onclick="mpScanQR()">
+                <i class="fa-solid fa-qrcode"></i> Scan the host’s QR code
+            </button>
+            <div class="mp-qr-scan-hint">Opens the camera here in the app — so you stay in the version on your home screen.</div>
+            <div class="mp-join-or"><span>or type the code</span></div>
             <div style="font-size:15px;color:var(--muted);margin-bottom:16px;">Enter the 6-digit code from the host:</div>
             <input id="mp-join-input" maxlength="6" placeholder="ABC123"
                 autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" onkeydown="if(event.key==='Enter')mpJoin()"
@@ -21895,6 +22069,9 @@ function showAccum(id, amt, type) {
                          align-items:center;justify-content:center;min-height:166px;box-shadow:0 6px 24px rgba(0,0,0,.5);"></div>
                     <div style="font-size:12px;color:var(--muted);margin-top:10px;line-height:1.5;">
                         📷 Scan with your phone’s <b>camera app</b><br>— the game then opens by itself
+                    </div>
+                    <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.45;">
+                        Using Magic Helper from the home screen? Open it, tap <b>Connect → Join</b> and scan the code inside the app
                     </div>
                 </div>
 
