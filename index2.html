@@ -7863,6 +7863,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.53</span> — Automatic scanning picks up the next card right away: the app now uses the image recognition to see whether a new card has been put in the frame, instead of waiting for the picture to change a lot. Take the card away and it is ready to scan the same card again</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.52</span> — The scanner finds the card by itself: it no longer has to fill the frame. The app tries the frame, the card it finds from the edges and smaller crops, and uses the one that matches best. New camera settings under the picture: choose the lens yourself (or Automatic) and set the zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.51</span> — No more fisheye in the scanner on iPhone: it now uses the main camera (1×) instead of the ultra-wide lens, with a little zoom so the card fills the frame from about 20–25 cm away, where the picture is sharp</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.50</span> — New scanner: the card is recognised from its picture instead of by reading the text. It compares the card with more than 100,000 paper cards from Scryfall in a fraction of a second, also for old cards, foils and cards in sleeves, and works the same on iPhone and Android. The first time you open the scanner it downloads the card database (about 40 MB, only once). If two printings share the same art, the set code at the bottom decides, and if the picture is unclear the text reader takes over as before</div>
@@ -12211,7 +12212,7 @@ async function autoTune(force) {
 function startAutoPilot() {
     clearInterval(_autoIv);
     _autoIv = setInterval(async () => {
-        if (document.hidden || _autoBusy || _ocrBusy || !videoStream) return;
+        if (document.hidden || _autoBusy || _ocrBusy || _recChecking || !videoStream) return;
         const view = document.getElementById('view-scan');
         if (!view || !view.classList.contains('active')) return;
         const h = _scanArtHash();
@@ -12231,8 +12232,14 @@ function startAutoPilot() {
 
         // Samme kort som sidst? Vent på et nyt
         if (_lastDoneHash && _hamming(h, _lastDoneHash) <= 12) {
-            _setHint('⏸ The card has been scanned — place the next one in the frame');
-            return;
+            // v8.53: Fylder kortet ikke rammen, ligner to kort hinanden i kunst-hashen
+            // (den er mest baggrund). Spørg billedgenkendelsen om det VIRKELIG er samme kort.
+            const same = _lastRecKey ? await _recStillSameCard() : true;
+            if (same) {
+                _setHint('⏸ The card has been scanned — place the next one in the frame');
+                return;
+            }
+            _lastDoneHash = null; _prevHash = h; _stableCount = 1;   // nyt kort — scan med det samme
         }
         // Ligger kortet stille? (én stabil måling er nok — kortet ligger i en holder)
         if (_prevHash && _hamming(h, _prevHash) <= 8) _stableCount++;
@@ -12429,7 +12436,39 @@ const _recSure = list => {
     return !list.some(r => r.name !== top.name && top.score - r.score < REC_GAP);
 };
 
+// v8.53: Huske hvilket kort billedgenkendelsen sidst fandt, så autoscanningen kan se,
+// om der er lagt et nyt kort frem — også når kortet ikke fylder rammen.
+let _lastRecKey = null, _recChecking = false, _recGoneCount = 0;
+const _recKey = r => r ? `${r.set}/${r.cn}/${r.lang}/${r.face}` : null;
+async function _recStillSameCard() {
+    const R = window.MHRecognizer;
+    if (!R || R.state !== 'ready') return true;
+    _recChecking = true;
+    try {
+        const frame = _scanCropCanvas(0, 0, 1, 1, 1, 'recq');
+        if (!frame) return true;
+        let best = null;
+        for (const cand of _recCandidates(frame, null)) {
+            const r = await R.identify(cand.c);
+            const l = r?.results || [];
+            if (l[0] && (!best || l[0].score > best[0].score)) best = l;
+            if (l[0] && _recKey(l[0]) === _lastRecKey && l[0].score >= REC_MIN) return true;  // samme kort
+        }
+        if (best && _recSure(best)) {
+            _recGoneCount = 0;
+            // Et andet kort → scan det. Samme navn (evt. et genoptryk med samme kunst) → vent.
+            return best[0].name === _lastRecKeyName;
+        }
+        // Ingen tydelig genkendelse to gange i træk: kortet er fjernet
+        if (++_recGoneCount >= 2) { _recGoneCount = 0; _lastRecKey = null; _lastDoneHash = null; }
+        return true;
+    } catch (e) { return true; }
+    finally { _recChecking = false; }
+}
+let _lastRecKeyName = '';
+
 async function _recognizeByImage(card, log, extra) {
+    _lastRecKey = null;
     const R = window.MHRecognizer;
     if (!R || R.state !== 'ready') return null;
     let res = null, used = card, ms = 0;
@@ -12477,6 +12516,7 @@ async function _recognizeByImage(card, log, extra) {
     }
     const data = await _lookupCollector({ set: pick.set, num: pick.cn, lang: pick.lang !== 'en' ? pick.lang : '' });
     if (!data) return null;
+    _lastRecKey = _recKey(pick); _lastRecKeyName = pick.name; _recGoneCount = 0;
     log && log.push(`🧠 Recognised by image: <b>${data.name}</b> · ${String(data.set || '').toUpperCase()} #${data.collector_number} (${Math.round(pick.score * 100)}, ${res.ms} ms)`);
     return data;
 }
@@ -13154,7 +13194,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.52 · Arcane';
+const APP_VERSION = '8.53 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
