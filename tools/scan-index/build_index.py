@@ -90,24 +90,48 @@ def download(session: requests.Session, url: str, dest: Path):
 
 
 # ── Kortene ─────────────────────────────────────────────────────────────────
+def _read_bulk(path: Path) -> list:
+    """Læs Scryfalls bulk-fil: JSON-liste eller JSON Lines, evt. gzip-komprimeret."""
+    import gzip
+    with open(path, "rb") as f:
+        gz = f.read(2) == b"\x1f\x8b"
+    opener = gzip.open if gz else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        first = f.read(1)
+        while first and first.isspace():
+            first = f.read(1)
+        if first == "[":
+            return json.loads(first + f.read())
+        cards = []
+        line = first + f.readline()
+        while line:
+            line = line.strip().rstrip(",")
+            if line and line not in ("[", "]"):
+                cards.append(json.loads(line))
+            line = f.readline()
+        return cards
+
+
 def load_cards(session: requests.Session, bulk_path: str | None, cache_dir: Path) -> list:
     if bulk_path:
-        return json.loads(Path(bulk_path).read_text(encoding="utf-8"))
+        return _read_bulk(Path(bulk_path))
     r = session.get("https://api.scryfall.com/bulk-data/default-cards", timeout=60)
     r.raise_for_status()
     info = r.json()
-    dest = cache_dir / "default-cards.json"
-    # Feltet med adressen har ikke altid heddet det samme. Findes ingen, bruges
-    # Scryfalls faste adresse, der sender videre til den nyeste fil (?format=file).
-    url = next((info[k] for k in ("download_uri", "download_url", "uri_download") if isinstance(info.get(k), str)), None)
+    dest = cache_dir / "default-cards.data"
+    # Scryfall har skiftet felter før (download_uri -> jsonl_download_uri). Tag det
+    # der findes; ellers deres faste adresse, der sender videre til filen.
+    url = next((info[k] for k in ("jsonl_download_uri", "download_uri", "download_url")
+                if isinstance(info.get(k), str)), None)
     if not url:
         log("bulk-data response has no download address; fields:", sorted(info.keys()))
         url = "https://api.scryfall.com/bulk-data/default-cards?format=file"
     log("downloading bulk data", info.get("updated_at"), url)
     download(session, url, dest)
     log(f"bulk data: {dest.stat().st_size / 1e6:.0f} MB")
-    with open(dest, encoding="utf-8") as f:
-        return json.load(f)
+    cards = _read_bulk(dest)
+    log(f"bulk data: {len(cards)} cards")
+    return cards
 
 
 def entries_from_cards(cards: list) -> list:
