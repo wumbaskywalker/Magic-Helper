@@ -97,8 +97,15 @@ def load_cards(session: requests.Session, bulk_path: str | None, cache_dir: Path
     r.raise_for_status()
     info = r.json()
     dest = cache_dir / "default-cards.json"
-    log("downloading bulk data", info.get("updated_at"), f"{info.get('size', 0) / 1e6:.0f} MB")
-    download(session, info["download_uri"], dest)
+    # Feltet med adressen har ikke altid heddet det samme. Findes ingen, bruges
+    # Scryfalls faste adresse, der sender videre til den nyeste fil (?format=file).
+    url = next((info[k] for k in ("download_uri", "download_url", "uri_download") if isinstance(info.get(k), str)), None)
+    if not url:
+        log("bulk-data response has no download address; fields:", sorted(info.keys()))
+        url = "https://api.scryfall.com/bulk-data/default-cards?format=file"
+    log("downloading bulk data", info.get("updated_at"), url)
+    download(session, url, dest)
+    log(f"bulk data: {dest.stat().st_size / 1e6:.0f} MB")
     with open(dest, encoding="utf-8") as f:
         return json.load(f)
 
