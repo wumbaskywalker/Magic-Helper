@@ -224,13 +224,36 @@ function show(best) {
     $('guide').classList.toggle('hit', sure);
     $('results').innerHTML = best.map(([s, i], r) => {
         const c = info(i);
-        const img = `https://api.scryfall.com/cards/${encodeURIComponent(c.set)}/${encodeURIComponent(c.cn)}${c.lang !== 'en' ? '/' + c.lang : ''}?format=image&version=small${c.face ? '&face=back' : ''}`;
         const esc = t => String(t).replace(/[&<>"]/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[ch]));
-        return `<div class="res${r === 0 ? ' top' : ''}"><img loading="lazy" src="${img}" alt="">
+        return `<div class="res${r === 0 ? ' top' : ''}"><img alt="" data-set="${esc(c.set)}" data-cn="${esc(c.cn)}" data-lang="${esc(c.lang)}" data-face="${c.face}">
             <div><b>${esc(c.name)}</b><small>${esc(c.set.toUpperCase())} #${esc(c.cn)}${c.lang !== 'en' ? ' · ' + esc(c.lang) : ''}${c.face ? ' · back face' : ''}</small></div>
             <span class="sim">${(s * 100).toFixed(1)}</span></div>`;
     }).join('') + `<div class="note">${sure ? '✓ Confident match' : 'Not sure — the top results are close'}</div>`;
+    loadThumbs();
     if (sure && navigator.vibrate) { const key = best[0][1]; if (key !== S.lastTop) navigator.vibrate(25); S.lastTop = key; }
+}
+
+// Kortbilleder: Scryfalls API vil have Accept-headeren med, og den kan et
+// almindeligt <img>-link ikke sende. Hent kortets data og brug billed-adressen derfra.
+const thumbCache = new Map();
+async function thumbUrl(set, cn, lang, face) {
+    const key = [set, cn, lang, face].join('/');
+    if (!thumbCache.has(key)) thumbCache.set(key, (async () => {
+        const r = await fetch(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(cn)}${lang !== 'en' ? '/' + lang : ''}`,
+            { headers: { Accept: 'application/json' } });
+        if (!r.ok) return '';
+        const d = await r.json();
+        const uris = d.image_uris || (d.card_faces && d.card_faces[+face || 0] && d.card_faces[+face || 0].image_uris) || {};
+        return uris.small || uris.normal || '';
+    })().catch(() => ''));
+    return thumbCache.get(key);
+}
+function loadThumbs() {
+    document.querySelectorAll('#results img[data-set]').forEach(async (img, i) => {
+        await new Promise(r => setTimeout(r, i * 110));     // Scryfall beder om små pauser
+        const url = await thumbUrl(img.dataset.set, img.dataset.cn, img.dataset.lang, img.dataset.face);
+        if (url && img.isConnected) img.src = url;
+    });
 }
 
 $('cam').onclick = async () => {
