@@ -7857,6 +7857,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.51</span> — No more fisheye in the scanner on iPhone: it now uses the main camera (1×) instead of the ultra-wide lens, with a little zoom so the card fills the frame from about 20–25 cm away, where the picture is sharp</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.50</span> — New scanner: the card is recognised from its picture instead of by reading the text. It compares the card with more than 100,000 paper cards from Scryfall in a fraction of a second, also for old cards, foils and cards in sleeves, and works the same on iPhone and Android. The first time you open the scanner it downloads the card database (about 40 MB, only once). If two printings share the same art, the set code at the bottom decides, and if the picture is unclear the text reader takes over as before</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.49</span> — Commander update of 14 December 2026: the bracket estimate follows the new rules and names (Exhibition, Battlecruiser, Clash, High-Power, Unlimited) — Clash allows up to 3 Game Changers but no Permanent Fast Mana, High-Power up to 6, and any two-card combo or more than one extra-turn card means High-Power. The built-in Game Changers list is the new one with 59 cards in five categories. Griselbrand and Sylvan Primordial are legal again, and cards already in your decks now get their legality updated from Scryfall</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.48</span> — Join by scanning the host’s QR code inside the app (Connect → Join → Scan the host’s QR code). The camera opens right here, so you stay in the version on your home screen instead of ending up in a new Safari page</div>
@@ -10631,6 +10632,7 @@ async function startCamera() {
             video.srcObject = videoStream;
         } catch(e2) { document.getElementById('scan-status').innerText='⚠️ Camera not available.'; return; }
     }
+    await _preferMainLens(base);
     video.onloadedmetadata = () => { fitCameraBox(); };
     fitCameraBox();
     await populateCameraList();
@@ -11109,6 +11111,7 @@ async function populateCameraList() {
 async function switchCamera(deviceId) {
     if (!deviceId) return;
     localStorage.setItem('mtg_scan_camera', deviceId);
+    localStorage.setItem('mtg_scan_camera_manual', '1');
     const wasAuto = document.getElementById('auto-scan-chk')?.checked;
     try {
         if (videoStream) videoStream.getTracks().forEach(t => t.stop());
@@ -12100,10 +12103,47 @@ async function _zoomOut() {
 }
 
 // Kør én gang pr. session: vælg kamera, zoom ind på kortet, sæt rammen
+// v8.51: Billedgenkendelsen behøver ingen makro. Ultravid-linsen (0,5×) og iPhones
+// samlede "Dual/Triple"-kamera (som selv skifter til ultravid tæt på kortet) giver
+// fiskeøje-forvrængning. Brug hovedlinsen (1×) i stedet. Et kamera valgt med
+// håndkraft (switchCamera) bliver respekteret.
+const _MULTI_LENS = /ultra|dual|triple|dobbelt|tredobbelt/i;
+const _NOT_MAIN   = /front|face|selfie|forside|ultra|tele|dual|triple|dobbelt|tredobbelt/i;
+async function _preferMainLens(base) {
+    if (localStorage.getItem('mtg_scan_camera_manual') === '1') return;
+    try {
+        const track = videoStream?.getVideoTracks?.()[0];
+        if (!track || !_MULTI_LENS.test(track.label || '')) return;
+        const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        const main = devs.find(d => /^back camera$/i.test(d.label || ''))
+                  || devs.find(d => d.label && !_NOT_MAIN.test(d.label));
+        if (!main || main.deviceId === track.getSettings?.().deviceId) return;
+        const st = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: main.deviceId }, ...base } });
+        videoStream.getTracks().forEach(t => t.stop());
+        videoStream = st;
+        localStorage.setItem('mtg_scan_camera', main.deviceId);
+        document.getElementById('camera-stream').srcObject = st;
+    } catch (e) { /* behold kameraet vi har */ }
+}
+// Hovedlinsen kan ikke stille skarpt helt tæt på. Lidt zoom (op til 2×) lader
+// kortet fylde rammen med telefonen 20–25 cm over kortet, hvor fokus er skarpt.
+async function _mainLensZoom() {
+    try {
+        const track = videoStream?.getVideoTracks?.()[0];
+        if (!track || _NOT_MAIN.test(track.label || '') || !track.label) return;
+        const caps = track.getCapabilities?.();
+        if (!caps?.zoom || caps.zoom.max < 1.5) return;
+        const z = Math.max(caps.zoom.min, Math.min(2, caps.zoom.max));
+        await track.applyConstraints({ advanced: [{ zoom: z }] });
+        const sl = document.getElementById('zoom-slider'); if (sl) sl.value = z;
+    } catch (e) {}
+}
+
 async function autoTune(force) {
     if (_autoTuned && !force) return;
     _autoTuned = true;
     await _zoomOut();                 // ingen kunstig zoom — brugeren sigter selv
+    await _mainLensZoom();            // v8.51: undtagen på hovedlinsen, se ovenfor
     applyFrame(76);                   // fast 5:7-sigtefelt midt i billedet
     getPaddle().catch(()=>{});        // hent den gode tekstlæser i baggrunden
 }
@@ -13014,7 +13054,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.50 · Arcane';
+const APP_VERSION = '8.51 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
