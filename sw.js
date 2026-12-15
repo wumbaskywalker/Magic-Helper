@@ -60,7 +60,7 @@ self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys()
             .then(keys => Promise.all(
-                keys.filter(k => k.startsWith('mh-') && k !== SHELL && k !== VENDOR && k !== IMAGES)
+                keys.filter(k => k.startsWith('mh-') && k !== SHELL && k !== VENDOR && k !== IMAGES && k !== 'mh-scan-v1')
                     .map(k => caches.delete(k))
             ))
             .then(() => self.clients.claim())
@@ -189,6 +189,9 @@ self.addEventListener('fetch', event => {
         event.respondWith(cacheFirst(request, IMAGES, trimImages));
         return;
     }
+    // Billedgenkendelsens database (/scan/) styrer sin egen cache (mh-scan-v1)
+    // og index.json skal altid være frisk — ikke gem den en gang til her.
+    if (url.origin === self.location.origin && url.pathname.includes('/scan/')) return;
     if (url.origin === self.location.origin) {
         event.respondWith(cacheFirst(request, SHELL));
     }

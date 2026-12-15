@@ -7761,6 +7761,12 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .bracket-gc { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .bracket-gc .bracket-cat { margin-left: 0; }
 
+/* v8.50 — billedgenkendelse i scanneren */
+.rec-status { text-align:center; font-size:11px; font-weight:700; margin-top:4px; min-height:14px; color:var(--muted); letter-spacing:.02em; }
+.rec-status.ready { color:#7ddd7d; }
+.rec-status.loading { color:var(--gold); }
+.rec-status.off { opacity:.75; }
+
 </style>
 </head>
 <body>
@@ -7851,6 +7857,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.50</span> — New scanner: the card is recognised from its picture instead of by reading the text. It compares the card with more than 100,000 paper cards from Scryfall in a fraction of a second, also for old cards, foils and cards in sleeves, and works the same on iPhone and Android. The first time you open the scanner it downloads the card database (about 40 MB, only once). If two printings share the same art, the set code at the bottom decides, and if the picture is unclear the text reader takes over as before</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.49</span> — Commander update of 14 December 2026: the bracket estimate follows the new rules and names (Exhibition, Battlecruiser, Clash, High-Power, Unlimited) — Clash allows up to 3 Game Changers but no Permanent Fast Mana, High-Power up to 6, and any two-card combo or more than one extra-turn card means High-Power. The built-in Game Changers list is the new one with 59 cards in five categories. Griselbrand and Sylvan Primordial are legal again, and cards already in your decks now get their legality updated from Scryfall</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.48</span> — Join by scanning the host’s QR code inside the app (Connect → Join → Scan the host’s QR code). The camera opens right here, so you stay in the version on your home screen instead of ending up in a new Safari page</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.47</span> — Online games: the host can kick a player (Online → Kick). The phone is disconnected and cannot join that game again; the seat stays at the table and the host controls it. New spectator screen: join from a tablet, laptop or TV and tap “Just watch” to show the whole table without taking a seat, with an upright layout for a standing screen</div>
@@ -8299,6 +8306,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
     <input type="file" id="photo-input" accept="image/*" capture="environment" style="display:none" onchange="handlePhotoFile(this)">
 
     <div id="scan-status" style="text-align:center;margin-top:10px;font-weight:600;font-size:15px;min-height:22px;"></div>
+    <div id="rec-status" class="rec-status"></div>
 
     <div id="photo-preview" style="display:none;margin-top:12px;background:var(--bg-card);border:1px solid var(--border-lit);
          border-radius:var(--r-md);padding:10px;">
@@ -10597,6 +10605,7 @@ function renderLegality(card) {
 // ═══════════════════════════════════════════════
 async function startCamera() {
     const video = document.getElementById('camera-stream');
+    _recStart();
     if (videoStream) {
         // Stream already alive — just resume playback and re-enable auto-scan
         video.srcObject = videoStream;
@@ -12207,6 +12216,11 @@ function clearROI() {
 // Vælger selv metode: collector-linje → navn. Gamle kort opdages automatisk.
 async function analyzeCardCanvas(card, log) {
     const artHash = _dhashFromCanvas(_cardRegion(card, 0.06, 0.11, 0.88, 0.44, 1, 'part'));
+
+    // v8.50: kend kortet på billedet først — hurtigt og uafhængigt af teksten.
+    // Er billedgenkendelsen i tvivl (eller ikke hentet), læses teksten som før.
+    const byImage = await _recognizeByImage(card, log);
+    if (byImage) return { data: byImage, artHash };
     let data = null, hintSet = '', hintNum = '';
 
     const items = await readCardText(card);
@@ -12265,6 +12279,68 @@ async function analyzeCardCanvas(card, log) {
             log.push(`🖼 Printing corrected to <b>${(data.set||'').toUpperCase()} #${data.collector_number}</b>`);
     }
     return { data, artHash };
+}
+
+// ── BILLEDGENKENDELSE (card-recognizer.js) ──────────────────────
+const REC_MIN = 0.50;   // laveste lighed vi stoler på
+const REC_GAP = 0.04;   // afstand til nærmeste ANDET kort
+function _recStart() {
+    const R = window.MHRecognizer; if (!R) return;
+    if (!_recStart.hooked) { _recStart.hooked = true; R.onChange(_recRender); }
+    R.start(); _recRender(R);
+}
+function _recRender(R) {
+    const el = document.getElementById('rec-status'); if (!el) return;
+    if (R.state === 'loading') {
+        el.className = 'rec-status loading';
+        el.textContent = `🧠 Downloading image recognition… ${Math.round(R.progress * 100)}% (only the first time)`;
+    } else if (R.state === 'ready') {
+        el.className = 'rec-status ready';
+        el.textContent = `🧠 Image recognition on · ${R.count.toLocaleString('en')} cards`;
+    } else if (R.state === 'unavailable') {
+        el.className = 'rec-status off';
+        el.textContent = '🔤 Text reading only' + (R.error ? ` — ${R.error}` : '');
+    } else el.textContent = '';
+}
+async function _recognizeByImage(card, log) {
+    const R = window.MHRecognizer;
+    if (!R || R.state !== 'ready') return null;
+    let res = null;
+    try { res = await R.identify(card); } catch (e) { console.warn('[recognizer]', e); return null; }
+    const list = res?.results || [];
+    const top = list[0];
+    if (!top || top.score < REC_MIN) {
+        log && top && log.push(`🧠 Image recognition unsure (${Math.round(top.score * 100)}) — reading the text`);
+        return null;
+    }
+    // Ligner et ANDET kort næsten lige så meget, tør vi ikke vælge
+    const close = list.filter(r => top.score - r.score < REC_GAP);
+    if (close.some(r => r.name !== top.name)) {
+        log && log.push('🧠 Two different cards look alike — reading the text');
+        return null;
+    }
+    // Samme kort, flere tryk med samme kunst: lad bundteksten vælge tryk
+    let pick = top;
+    const samePrints = close.filter((r, i, a) => a.findIndex(o => o.set === r.set && o.cn === r.cn && o.lang === r.lang) === i);
+    if (samePrints.length > 1) {
+        try {
+            const items = await readCardText(card);
+            const bottom = items.filter(t => t.y > 0.86);
+            const parsed = _parseCollector(bottom.map(t => t.text.toUpperCase()).join('\n'))
+                        || _parseCollector(bottom.map(t => t.text).join(' ').toUpperCase());
+            if (parsed) {
+                const ps = parsed.set.toLowerCase(), pn = String(parsed.num).toLowerCase().replace(/^0+(?=\d)/, '');
+                const norm = c => String(c).toLowerCase().replace(/^0+(?=\d)/, '');
+                pick = samePrints.find(r => r.set === ps && norm(r.cn) === pn)
+                    || samePrints.find(r => r.set === ps)
+                    || samePrints.find(r => norm(r.cn) === pn) || top;
+            }
+        } catch (e) {}
+    }
+    const data = await _lookupCollector({ set: pick.set, num: pick.cn, lang: pick.lang !== 'en' ? pick.lang : '' });
+    if (!data) return null;
+    log && log.push(`🧠 Recognised by image: <b>${data.name}</b> · ${String(data.set || '').toUpperCase()} #${data.collector_number} (${Math.round(pick.score * 100)}, ${res.ms} ms)`);
+    return data;
 }
 
 // ── VÆLG RIGTIG UDGAVE ──────────────────────────────────────────
@@ -12938,7 +13014,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.49 · Arcane';
+const APP_VERSION = '8.50 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
@@ -22963,6 +23039,227 @@ function showAccum(id, amt, type) {
     };
 
     setResultEmpty();
+})();
+
+</script>
+<script data-bundled-source="card-recognizer.js">
+// ═══════════════════════════════════════════════
+//  BILLEDGENKENDELSE (v8.50)
+//  Kender kortet på billedet i stedet for at læse teksten.
+//  En lille neural model laver et "fingeraftryk" (256 tal) af kortet,
+//  og det sammenlignes med fingeraftryk af alle papirkort fra Scryfall.
+//  Databasen bygges hver nat af GitHub (tools/scan-index) og ligger i /scan/.
+//  Model: dhvazquez/mtg_card_identification_embeddings (MIT-licens).
+//  Findes /scan/ ikke (f.eks. når appen åbnes som lokal fil), slås det fra,
+//  og scanneren bruger tekstlæsningen som før.
+// ═══════════════════════════════════════════════
+window.MHRecognizer = (() => {
+    'use strict';
+    const ORT_VER = '1.31.1';
+    const ORT_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
+    const CACHE = 'mh-scan-v1';
+    const W = 320, H = 448;
+    const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    let BASE = '';
+    try { BASE = new URL('scan/', location.href).href; } catch (e) {}
+
+    const S = { state: 'idle', progress: 0, error: '', idx: null, meta: null, gallery: null, norms: null,
+                session: null, ep: '', inName: '', outName: '', busy: false };
+    const listeners = new Set();
+    let loading = null;
+
+    function emit() { listeners.forEach(fn => { try { fn(api); } catch (e) {} }); }
+    function setState(st, err) { S.state = st; if (err !== undefined) S.error = err; emit(); }
+
+    async function openCache() { try { return await caches.open(CACHE); } catch (e) { return null; } }
+
+    // Filer med hash i navnet ændrer sig aldrig: hent dem én gang og gem dem.
+    async function cachedFetch(cache, url, onProgress) {
+        if (cache) { try { const hit = await cache.match(url); if (hit) return hit.arrayBuffer(); } catch (e) {} }
+        const r = await fetch(url);
+        if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + url.split('/').pop());
+        const total = +r.headers.get('content-length') || 0;
+        let buf;
+        if (r.body && r.body.getReader) {
+            const reader = r.body.getReader(); const parts = []; let got = 0;
+            for (;;) {
+                const { done, value } = await reader.read(); if (done) break;
+                parts.push(value); got += value.length;
+                if (onProgress && total) onProgress(Math.min(1, got / total));
+            }
+            buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+        } else buf = new Uint8Array(await r.arrayBuffer());
+        if (cache) { try { await cache.put(url, new Response(buf.slice().buffer, { headers: { 'Content-Type': 'application/octet-stream' } })); } catch (e) {} }
+        return buf.buffer;
+    }
+
+    // index.json: altid den nyeste fra nettet — uden net bruges den gemte
+    async function loadIndex(cache) {
+        const key = BASE + 'index.json';
+        try {
+            const r = await fetch(key + '?t=' + Date.now(), { cache: 'no-store' });
+            if (r.ok) {
+                const txt = await r.text();
+                const idx = JSON.parse(txt);
+                if (cache) { try { await cache.put(key, new Response(txt, { headers: { 'Content-Type': 'application/json' } })); } catch (e) {} }
+                return idx;
+            }
+            if (r.status === 404) return null;
+        } catch (e) {}
+        if (cache) { try { const hit = await cache.match(key); if (hit) return await hit.json(); } catch (e) {} }
+        return null;
+    }
+
+    // Ryd gamle databasefiler, så de ikke fylder op på telefonen
+    async function pruneCache(cache, keep) {
+        if (!cache) return;
+        try {
+            const want = new Set(keep.map(f => BASE + f).concat([BASE + 'index.json']));
+            for (const req of await cache.keys()) if (!want.has(req.url)) await cache.delete(req);
+        } catch (e) {}
+    }
+
+    function loadOrt() {
+        if (window.ort && window.ort.InferenceSession) return Promise.resolve(window.ort);
+        return new Promise((res, rej) => {
+            const s = document.createElement('script');
+            s.src = ORT_URL + 'ort.all.min.js';
+            s.onload = () => window.ort ? res(window.ort) : rej(new Error('onnxruntime missing'));
+            s.onerror = () => rej(new Error('Could not load onnxruntime'));
+            document.head.appendChild(s);
+        });
+    }
+
+    async function doLoad() {
+        if (!BASE || !/^https?:$/.test(location.protocol)) { setState('unavailable', 'Only available in the online version'); return; }
+        setState('loading', ''); S.progress = 0; emit();
+        const cache = await openCache();
+        const idx = await loadIndex(cache);
+        if (!idx || !idx.count || !idx.shards) { setState('unavailable', 'The card database is not available'); return; }
+        S.idx = idx;
+        const n = idx.count, dims = idx.dims;
+
+        // Modellen hentes parallelt med databasen
+        const files = idx.model.files;
+        const tries = [];
+        if (navigator.gpu) tries.push(['webgpu', files.fp32]);
+        tries.push(['wasm', files.int8 || files.fp32]);
+        const ortP = loadOrt();
+
+        const gallery = new Int8Array(n * dims);
+        let off = 0, done = 0;
+        for (const sh of idx.shards) {
+            const buf = await cachedFetch(cache, BASE + sh.file, p => { S.progress = (done + p * sh.count) / n * 0.85; emit(); });
+            gallery.set(new Int8Array(buf), off); off += sh.count * dims; done += sh.count;
+            S.progress = done / n * 0.85; emit();
+        }
+        const meta = JSON.parse(new TextDecoder().decode(await cachedFetch(cache, BASE + idx.meta)));
+        const norms = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+            let s = 0; const b = i * dims;
+            for (let d = 0; d < dims; d++) { const v = gallery[b + d]; s += v * v; }
+            norms[i] = Math.sqrt(s) || 1;
+        }
+
+        const ort = await ortP;
+        ort.env.wasm.wasmPaths = ORT_URL;
+        ort.env.wasm.numThreads = isIOS || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
+        let session = null, ep = '', lastErr = null;
+        for (const [prov, file] of tries) {
+            if (!file) continue;
+            try {
+                const buf = await cachedFetch(cache, BASE + file, p => { S.progress = 0.85 + p * 0.15; emit(); });
+                session = await ort.InferenceSession.create(buf, { executionProviders: [prov], graphOptimizationLevel: 'all' });
+                ep = prov; break;
+            } catch (e) { lastErr = e; console.warn('[recognizer] model failed on', prov, e); }
+        }
+        if (!session) { setState('unavailable', 'The model could not start: ' + (lastErr && lastErr.message || lastErr)); return; }
+
+        Object.assign(S, { gallery, norms, meta, session, ep, inName: session.inputNames[0], outName: session.outputNames[0] });
+        // Første kørsel er altid langsom (modellen oversættes) — gør det nu
+        try { await embed(null); } catch (e) {}
+        S.progress = 1;
+        const keep = idx.shards.map(s => s.file).concat([idx.meta, files.fp32, files.int8, files.fp16].filter(Boolean));
+        pruneCache(cache, keep.filter(f => f !== files.fp16));
+        setState('ready', '');
+    }
+
+    function start() {
+        if (!loading) loading = doLoad().catch(e => {
+            console.warn('[recognizer]', e);
+            loading = null;          // prøv igen næste gang scanneren åbnes
+            setState('unavailable', String(e && e.message || e));
+        });
+        return loading;
+    }
+
+    const work = document.createElement('canvas'); work.width = W; work.height = H;
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+
+    async function embed(src) {
+        wctx.imageSmoothingQuality = 'high';
+        if (src) wctx.drawImage(src, 0, 0, W, H); else wctx.clearRect(0, 0, W, H);
+        const px = wctx.getImageData(0, 0, W, H).data;
+        const mean = S.idx.input.mean, std = S.idx.input.std, plane = W * H;
+        const x = new Float32Array(3 * plane);
+        for (let i = 0, p = 0; i < plane; i++, p += 4) {
+            x[i]             = (px[p]     / 255 - mean[0]) / std[0];
+            x[i + plane]     = (px[p + 1] / 255 - mean[1]) / std[1];
+            x[i + 2 * plane] = (px[p + 2] / 255 - mean[2]) / std[2];
+        }
+        const out = await S.session.run({ [S.inName]: new window.ort.Tensor('float32', x, [1, 3, H, W]) });
+        const z = out[S.outName].data;
+        let nn = 0; for (let i = 0; i < z.length; i++) nn += z[i] * z[i]; nn = Math.sqrt(nn) || 1;
+        const q = new Float32Array(z.length); for (let i = 0; i < z.length; i++) q[i] = z[i] / nn;
+        return q;
+    }
+
+    function search(q, k) {
+        const n = S.idx.count, dims = S.idx.dims, G = S.gallery, N = S.norms, best = [];
+        let floor = -2;
+        for (let i = 0; i < n; i++) {
+            const b = i * dims; let s = 0;
+            for (let d = 0; d < dims; d++) s += q[d] * G[b + d];
+            s /= N[i];
+            if (best.length < k || s > floor) {
+                best.push([s, i]); best.sort((a, c) => c[0] - a[0]);
+                if (best.length > k) best.pop();
+                floor = best[best.length - 1][0];
+            }
+        }
+        return best;
+    }
+
+    function info(i, score) {
+        const m = S.meta;
+        return { score, name: m.names[m.n[i]], set: m.sets[m.s[i]], cn: m.c[i], face: m.f[i] || 0, lang: m.lang[i] || 'en' };
+    }
+
+    // canvas: kortet beskåret til rammen (format ca. 5:7)
+    async function identify(canvas, k = 8) {
+        if (S.state !== 'ready') return null;
+        while (S.busy) await new Promise(r => setTimeout(r, 20));
+        S.busy = true;
+        try {
+            const t0 = performance.now();
+            const q = await embed(canvas);
+            const best = search(q, k);
+            return { results: best.map(([s, i]) => info(i, s)), ms: Math.round(performance.now() - t0) };
+        } finally { S.busy = false; }
+    }
+
+    const api = {
+        start, identify,
+        onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+        get state() { return S.state; },
+        get progress() { return S.progress; },
+        get error() { return S.error; },
+        get count() { return S.idx ? S.idx.count : 0; },
+        get engine() { return S.ep; },
+        get built() { return S.idx ? S.idx.built : ''; }
+    };
+    return api;
 })();
 
 </script>
