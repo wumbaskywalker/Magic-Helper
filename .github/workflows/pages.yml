@@ -1,0 +1,95 @@
+# Udgiver Magic Helper på GitHub Pages sammen med databasen til billedgenkendelse
+# af kort (scan/). Databasen bygges på GitHubs servere - gratis i offentlige repos.
+#
+#  - Når du uploader nye filer til main: siden udgives, og den forrige database
+#    kopieres med uændret (tager et par minutter).
+#  - Hver mandag nat og når du trykker "Run workflow": nye kort fra Scryfall får
+#    fingeraftryk. Første gang tager det 1-2 timer, derefter få minutter.
+#  - Går databasen galt, udgives siden alligevel med den forrige database, og
+#    GitHub sender dig en mail om fejlen.
+name: Deploy site and card scan index
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 2 * * 1'      # mandag 02:23 UTC
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Byg hele databasen forfra (ellers kun nye kort)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Copy the app
+        run: |
+          mkdir -p _site
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'tools' --exclude '_site' ./ _site/
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/scan-index/requirements.txt
+
+      - run: pip install -r tools/scan-index/requirements.txt
+
+      - name: Card scan index
+        id: index
+        continue-on-error: true
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ github.event.inputs.full }}
+        run: |
+          MODE=build
+          if [ "$EVENT" = "push" ]; then MODE=auto; fi
+          EXTRA=""
+          if [ "$FULL" = "true" ]; then EXTRA="--no-previous"; fi
+          python tools/scan-index/build_index.py --out _site/scan --mode "$MODE" $EXTRA \
+            --site-url "https://wumbaskywalker.github.io/Magic-Helper/"
+
+      - name: Keep the previous index if the build failed
+        if: steps.index.outcome == 'failure'
+        run: |
+          rm -rf _site/scan
+          python tools/scan-index/build_index.py --out _site/scan --mode mirror \
+            --site-url "https://wumbaskywalker.github.io/Magic-Helper/" || echo "No previous index to keep"
+
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+    outputs:
+      index: ${{ steps.index.outcome }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Report a failed index build
+        if: needs.build.outputs.index == 'failure'
+        run: |
+          echo "::error::The card scan index could not be updated. The site was published with the previous index."
+          exit 1
