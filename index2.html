@@ -7780,6 +7780,13 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .batch-qty b { min-width:18px; text-align:center; font-size:13px; }
 .batch-qty button { width:28px; height:28px; border-radius:7px; border:1px solid var(--border-lit, rgba(255,255,255,.2)); background:var(--bg-panel, #1a1d2b); color:var(--text, #eee); font-size:16px; font-weight:800; line-height:1; cursor:pointer; padding:0; }
 
+/* v8.57 — foil i scanneren + kamera-info */
+.batch-foil-toggle { margin-left:8px; padding:3px 9px; border-radius:12px; border:1px solid var(--border-lit, rgba(255,255,255,.2)); background:var(--bg-input, #141722); color:var(--muted); font-size:11px; font-weight:800; cursor:pointer; letter-spacing:0; }
+.batch-foil-toggle.on { background:linear-gradient(90deg,#6a4cff,#2fb7ff,#4fe39a,#ffd34f); color:#0c0e18; border-color:transparent; }
+.batch-foil { margin-left:6px; padding:1px 6px; border-radius:9px; border:1px solid var(--border-lit, rgba(255,255,255,.2)); background:transparent; color:var(--muted); font-size:9px; font-weight:800; cursor:pointer; }
+.batch-foil.on { background:linear-gradient(90deg,#6a4cff,#2fb7ff,#4fe39a,#ffd34f); color:#0c0e18; border-color:transparent; }
+.cam-info { width:100%; text-align:center; font-size:9px; font-weight:600; color:var(--muted); opacity:.6; }
+
 </style>
 </head>
 <body>
@@ -7870,6 +7877,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.57</span> — Foil when scanning: in bulk scan, tap “✨ Foil” to save the next cards as foil, or tap Foil / Non-foil on a card in the list. When you scan a single card into the collection, the save window has a Foil button too. Foil cards get the foil price, and printings that only exist in foil (or not at all in foil) are set automatically</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.56</span> — Foil cards: glare and rainbows make the picture less clear, so the scanner now also accepts a card when several pictures in a row point to the same card. While it checks, it shows “Looks like …” — tilt the card a little if the glare is strong</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.55</span> — Fixed on iPhone: after the first scanned card the camera picture shrank to a small, zoomed-out view in the middle of the frame. The scanner now takes its picture straight from the camera view, and the view follows along if the camera changes resolution</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.54</span> — Bulk scan: a card lying in the frame is counted once, even if the light or your hand changes the picture. Set the number of copies with − and + on each card in the list. A small picture in the corner of the camera shows exactly what the scanner looked at (green border = recognised). The main camera starts at 1.5× zoom</div>
@@ -8284,7 +8292,8 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
     <div id="batch-panel" style="display:none;background:var(--bg-card);border:1px solid var(--border-lit);
          border-radius:var(--r-md);padding:12px;margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="font-size:12px;font-weight:800;letter-spacing:.05em;color:var(--muted);">THIS SESSION</div>
+            <div style="font-size:12px;font-weight:800;letter-spacing:.05em;color:var(--muted);">THIS SESSION
+                <button id="batch-foil-btn" class="batch-foil-toggle" onclick="toggleBatchFoil()">✨ Foil: off</button></div>
             <div style="font-size:13px;font-weight:800;">
                 <span id="batch-count" style="color:var(--text);">0</span> cards ·
                 <span id="batch-total" class="price-text">0.00</span>
@@ -8322,6 +8331,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
     <div class="cam-ctrl" id="cam-ctrl">
         <label>📷 Lens <select id="cam-lens" onchange="chooseLens(this.value)"></select></label>
         <label id="cam-zoom-wrap">🔍 Zoom <input type="range" id="cam-zoom" min="1" max="3" step="0.1" value="1" oninput="chooseZoom(this.value)"><span id="cam-zoom-val">1.0×</span></label>
+        <div id="cam-info" class="cam-info"></div>
     </div>
 
     <button class="app-btn btn-gold" onclick="manualScanNow()">
@@ -8703,6 +8713,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
             <button class="col-qty-btn" onclick="scmQty(-1)">−</button>
             <span id="scm-qty" style="font-size:18px;font-weight:700;">1</span>
             <button class="col-qty-btn" onclick="scmQty(1)">+</button>
+            <button id="scm-foil" class="batch-foil-toggle" style="margin-left:auto;" onclick="scmToggleFoil()">✨ Foil: off</button>
         </div>
         <div style="display:flex;gap:10px;">
             <button class="app-btn btn-dark" style="flex:1;margin:0;" onclick="closeScanColModal()">Cancel</button>
@@ -10659,7 +10670,7 @@ async function startCamera() {
     await _preferMainLens(base);
     video.onloadedmetadata = () => { fitCameraBox(); };
     // v8.55: Skifter kameraet opløsning undervejs, skal billedfeltet følge med
-    video.onresize = () => { fitCameraBox(); };
+    video.onresize = () => { fitCameraBox(); _camInfo(); };
     fitCameraBox();
     await populateCameraList();
     // Lommelygte-knap hvis kameraet understøtter torch
@@ -10854,8 +10865,37 @@ function _startFrameWatch() {
 }
 function _stopFrameWatch() { clearInterval(_watchIv); _watchIv = null; _lockHash = null; _sceneChanged = true; }
 
+// ── FOIL (v8.57) ──
+// Kameraet kan ikke pålideligt se forskel på foil og ikke-foil, så man vælger selv.
+// Findes trykket KUN som foil (eller kun som ikke-foil), afgøres det automatisk.
+function _scanFoilFor(card, want) {
+    const f = card.finishes || [];
+    if (f.length && !f.includes('nonfoil') && !f.includes('glossy')) return true;   // kun foil/etched
+    if (f.length && !f.includes('foil') && !f.includes('etched')) return false;     // findes ikke i foil
+    return !!want;
+}
+const _foilPrice = (card, foil) => foil && card.priceFoil >= 0 ? card.priceFoil : card.price;
+function _colAdd(card, foil, n) {
+    const key = foil ? card.id + '_foil' : card.id;
+    const ex = collection.find(x => (x._colKey||x.id) === key);
+    if (ex) ex.qty += n;
+    else collection.push({ ...card, _colKey: key, foil, price: _foilPrice(card, foil), condition: 'NM',
+        set: (card.set||'').toUpperCase(), qty: n, addedAt: Date.now() });
+}
+function _colRemove(id, foil, n) {
+    const key = foil ? id + '_foil' : id;
+    const it = collection.find(x => (x._colKey||x.id) === key);
+    if (it) { it.qty -= n; if (it.qty <= 0) collection.splice(collection.indexOf(it), 1); }
+}
+
 // ── MASSE-SCAN: scan mange kort i træk uden bekræftelse ──
-let batchMode = false, batchTarget = 'collection', batchItems = [];
+let batchMode = false, batchTarget = 'collection', batchItems = [], batchFoil = false;
+function toggleBatchFoil() {
+    batchFoil = !batchFoil;
+    const b = document.getElementById('batch-foil-btn');
+    if (b) { b.classList.toggle('on', batchFoil); b.textContent = batchFoil ? '✨ Foil: ON' : '✨ Foil: off'; }
+    toast(batchFoil ? '✨ The next cards are saved as foil' : 'The next cards are saved as non-foil');
+}
 
 function toggleBatchMode(on) {
     batchMode = on;
@@ -10878,12 +10918,34 @@ function setBatchTarget(t) {
 }
 
 function batchAdd(card) {
-    const ex = batchItems.find(x => x.id === card.id);
-    if (ex) ex.qty++; else batchItems.push({ ...card, qty: 1 });
+    const foil = _scanFoilFor(card, batchFoil);
+    const key = foil ? card.id + '_foil' : card.id;
+    const ex = batchItems.find(x => x.key === key);
+    if (ex) ex.qty++; else batchItems.push({ ...card, key, foil, price: _foilPrice(card, foil), qty: 1 });
     // Gem med det samme, så intet går tabt hvis appen lukkes
-    if (batchTarget === 'collection') quickAddToCollection(card);
-    else quickAddToWishlist(card);
+    if (batchTarget === 'collection') quickAddToCollection(card, foil);
+    else quickAddToWishlist(card, foil);
     renderBatchPanel();
+}
+// Skift foil på et kort i listen (flytter alle eksemplarer)
+function batchToggleFoil(key) {
+    const item = batchItems.find(x => x.key === key);
+    if (!item) return;
+    const to = !item.foil;
+    if (to !== _scanFoilFor(item, to)) return toast(to ? 'This printing does not exist in foil' : 'This printing only exists in foil', '#e74c3c');
+    if (batchTarget === 'collection') {
+        _colRemove(item.id, item.foil, item.qty);
+        _colAdd(item, to, item.qty);
+        saveCollection(); updateCollectionView();
+    } else {
+        const it = priceList.find(x => (x._listKey||x.id) === item.id) || priceList.find(x => x.name === item.name);
+        if (it) { it.foil = to; it.price = _foilPrice(item, to); saveList(); updateListView(); }
+    }
+    const newKey = to ? item.id + '_foil' : item.id;
+    const other = batchItems.find(x => x.key === newKey);
+    if (other) { other.qty += item.qty; batchItems.splice(batchItems.indexOf(item), 1); }
+    else Object.assign(item, { foil: to, key: newKey, price: _foilPrice(item, to) });
+    renderBatchPanel(); vib(15);
 }
 
 function renderBatchPanel() {
@@ -10902,12 +10964,13 @@ function renderBatchPanel() {
             <img src="${c.thumb||c.img||''}" style="width:26px;height:36px;object-fit:cover;border-radius:3px;flex-shrink:0;background:var(--bg-panel);" loading="lazy">
             <div style="flex:1;min-width:0;">
                 <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_safeHTML(c.name)}</div>
-                <div style="font-size:10px;color:var(--accent);font-weight:800;">${(c.set||'').toUpperCase()}</div>
+                <div style="font-size:10px;color:var(--accent);font-weight:800;">${(c.set||'').toUpperCase()}
+                    <button class="batch-foil${c.foil ? ' on' : ''}" onclick="batchToggleFoil('${_safeHTML(c.key)}')">${c.foil ? '✨ Foil' : 'Non-foil'}</button></div>
             </div>
             <div class="batch-qty">
-                <button onclick="batchChangeQty('${_safeHTML(c.id)}',-1)" aria-label="One less">−</button>
+                <button onclick="batchChangeQty('${_safeHTML(c.key)}',-1)" aria-label="One less">−</button>
                 <b>${c.qty}</b>
-                <button onclick="batchChangeQty('${_safeHTML(c.id)}',1)" aria-label="One more">+</button>
+                <button onclick="batchChangeQty('${_safeHTML(c.key)}',1)" aria-label="One more">+</button>
             </div>
             <div style="font-size:12px;font-weight:800;color:${big?'var(--gold-lt)':'var(--green)'};white-space:nowrap;min-width:52px;text-align:right;">${fmt((c.price||0)*c.qty)}</div>
         </div>`;
@@ -10915,20 +10978,20 @@ function renderBatchPanel() {
 }
 
 // v8.54: ret antallet på et scannet kort (også i samlingen/ønskelisten)
-function batchChangeQty(id, delta) {
-    const item = batchItems.find(x => x.id === id);
+function batchChangeQty(key, delta) {
+    const item = batchItems.find(x => x.key === key);
     if (!item) return;
+    const id = item.id;
     if (delta > 0) {
         item.qty++;
-        if (batchTarget === 'collection') quickAddToCollection(item);
+        if (batchTarget === 'collection') quickAddToCollection(item, item.foil);
         else {
             const it = priceList.find(x => (x._listKey||x.id) === id) || priceList.find(x => x.name === item.name);
             if (it) { it.amount += 1; saveList(); updateListView(); } else quickAddToWishlist(item);
         }
     } else {
         if (batchTarget === 'collection') {
-            const it = collection.find(x => (x._colKey||x.id) === id && !x.foil);
-            if (it) { it.qty -= 1; if (it.qty <= 0) collection.splice(collection.indexOf(it), 1); }
+            _colRemove(id, item.foil, 1);
             saveCollection(); updateCollectionView();
         } else {
             const it = priceList.find(x => (x._listKey||x.id) === id) || priceList.find(x => x.name === item.name);
@@ -10946,8 +11009,7 @@ function batchUndoLast() {
     if (!last) return toast('No cards to undo', '#e74c3c');
     // Træk én fra i målet
     if (batchTarget === 'collection') {
-        const it = collection.find(x => (x._colKey||x.id) === last.id && !x.foil);
-        if (it) { it.qty -= 1; if (it.qty <= 0) collection.splice(collection.indexOf(it), 1); }
+        _colRemove(last.id, last.foil, 1);
         saveCollection(); updateCollectionView();
     } else {
         const it = priceList.find(x => (x._listKey||x.id) === last.id);
@@ -10971,25 +11033,21 @@ function finishBatch() {
     if (qty) toast(`✓ ${qty} cards (${fmt(val)}) added to ${where}`);
 }
 
-async function quickAddToWishlist(card) {
+async function quickAddToWishlist(card, foil) {
     const fallback = { id: card.id, _listKey: card.id, name: card.name,
         set: (card.set||'').toUpperCase(), setName: card.setName || card.set,
-        price: card.price, foil: false, amount: 1,
+        price: _foilPrice(card, !!foil), foil: !!foil, amount: 1,
         img: card.img, thumb: card.thumb || card.img, imgBack: card.imgBack || '' };
-    const res = await wishAddByName(card.name, false, 1, fallback);
+    const res = await wishAddByName(card.name, !!foil, 1, fallback);
     toast(res.cheapest ? `✓ ${card.name} on the wishlist — cheapest: ${res.card.set_name}` : `✓ ${card.name} on the wishlist`);
 }
 
 // ── Hurtig-gem direkte i samlingen (batch-scanning) ──
 let _lastQuickId = null, _lastQuickAt = 0, _lastQuickName = '';
-function quickAddToCollection(card) {
-    const key = card.id;
-    const ex = collection.find(x => (x._colKey||x.id) === key && !x.foil);
-    if (ex) { ex.qty += 1; }
-    else { collection.push({ ...card, _colKey: key, foil: false, condition: 'NM',
-        set: (card.set||'').toUpperCase(), qty: 1, addedAt: Date.now() }); }
+function quickAddToCollection(card, foil) {
+    _colAdd(card, !!foil, 1);
     saveCollection(); updateCollectionView();
-    toast(`✓ ${card.name} saved to the collection`);
+    toast(`✓ ${card.name}${foil ? ' (foil)' : ''} saved to the collection`);
 }
 
 // ── Lommelygte ──
@@ -11625,7 +11683,9 @@ async function _scanSuccess(data, isAuto, artHash, exact) {
         thumb:   data.image_uris?.small  || data.card_faces?.[0]?.image_uris?.small  || '',
         imgBack: data.card_faces?.[1]?.image_uris?.normal || '',
         cmc: data.cmc||0, colors: data.colors||[], colorIdentity: data.color_identity||[],
-        typeLine: data.type_line||'', manaCost: data.mana_cost||''
+        typeLine: data.type_line||'', manaCost: data.mana_cost||'',
+        priceFoil: data.prices?.eur_foil ? +data.prices.eur_foil : (data.prices?.usd_foil ? +data.prices.usd_foil/rates.USD : -1),
+        finishes: data.finishes || []
     };
     // Dyrt kort? → kasse-lyd + kraftigere vibration, ellers almindeligt bip
     const priceDkk = (card.price > 0 ? card.price : 0) * (rates.DKK || 7.46);
@@ -12207,7 +12267,18 @@ async function _mainLensZoom() {
 }
 
 // v8.52: Kamera-indstillinger man selv kan styre: linse (eller Automatic) og zoom
+// Lille info-linje: hvad kameraet faktisk leverer (hjælper med at finde kamerafejl)
+function _camInfo() {
+    const el = document.getElementById('cam-info'); if (!el) return;
+    try {
+        const v = document.getElementById('camera-stream'), cc = document.getElementById('camera-container');
+        const t = videoStream?.getVideoTracks?.()[0], st = t?.getSettings?.() || {};
+        el.textContent = `${t?.label || 'camera'} · video ${v.videoWidth}×${v.videoHeight}` +
+            (st.zoom ? ` · zoom ${(+st.zoom).toFixed(1)}` : '') + ` · view ${cc.clientWidth}×${cc.clientHeight}`;
+    } catch (e) {}
+}
 function _syncCamCtrl() {
+    _camInfo();
     const sel = document.getElementById('cam-lens'), zs = document.getElementById('cam-zoom');
     const zw = document.getElementById('cam-zoom-wrap'), zv = document.getElementById('cam-zoom-val');
     if (!sel || !zs) return;
@@ -12247,6 +12318,7 @@ function chooseZoom(v) {
     const z = parseFloat(v);
     document.getElementById('cam-zoom-val').textContent = z.toFixed(1) + '×';
     localStorage.setItem('mtg_scan_zoom_manual', z);
+    setTimeout(_camInfo, 400);
     try { videoStream?.getVideoTracks?.()[0]?.applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {}
 }
 
@@ -13295,7 +13367,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.56 · Arcane';
+const APP_VERSION = '8.57 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
@@ -18097,9 +18169,24 @@ function setScanTarget(t) {
     if (batchMode && t === 'collection') setBatchTarget('collection');
 }
 
+let scanColFoil = false;
+function _scmRenderFoil() {
+    const b = document.getElementById('scm-foil'); if (!b || !scanColCard) return;
+    b.classList.toggle('on', scanColFoil);
+    b.textContent = scanColFoil ? '✨ Foil: ON' : '✨ Foil: off';
+    document.getElementById('scm-price').innerText = fmt(_foilPrice(scanColCard, scanColFoil));
+}
+function scmToggleFoil() {
+    if (!scanColCard) return;
+    const to = !scanColFoil;
+    if (to !== _scanFoilFor(scanColCard, to)) return toast(to ? 'This printing does not exist in foil' : 'This printing only exists in foil', '#e74c3c');
+    scanColFoil = to; _scmRenderFoil();
+}
 function openScanColModal(card) {
     scanColCard = card;
     scanColQty = 1;
+    scanColFoil = _scanFoilFor(card, false);
+    setTimeout(_scmRenderFoil, 0);
     document.getElementById('scm-img').src = card.img || '';
     document.getElementById('scm-name').innerText = card.name;
     document.getElementById('scm-set').innerText = card.setName || card.set;
@@ -18120,15 +18207,12 @@ function closeScanColModal() {
 
 function confirmScanToCollection() {
     if (!scanColCard) return;
-    const key = scanColCard.id;
-    const ex = collection.find(x => (x._colKey||x.id) === key && !x.foil);
-    if (ex) { ex.qty += scanColQty; }
-    else { collection.push({...scanColCard, _colKey: key, foil: false, condition: 'NM',
-        set: (scanColCard.set||'').toUpperCase(), qty: scanColQty, addedAt: Date.now()}); }
+    _colAdd(scanColCard, scanColFoil, scanColQty);
     saveCollection(); updateCollectionView();
+    const nm = scanColCard.name + (scanColFoil ? ' (foil)' : '');
     closeScanColModal();
     vib(40);
-    toast(`${scanColQty}× ${scanColCard.name} saved to the collection!`);
+    toast(`${scanColQty}× ${nm} saved to the collection!`);
 }
 
 // ═══════════════════════════════════════════════
