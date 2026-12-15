@@ -7877,6 +7877,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.59</span> — Bulk scan: scan first, look up afterwards. A recognised card goes on the list at once, and the price and picture are fetched from Scryfall in the background (⏳). Without network it waits and tries again, and nothing is lost if the app is closed</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.58</span> — Faster scanner: the picture is taken straight from the camera view instead of a full 4K still, the crop that worked last time is tried first, and automatic scanning checks the frame more often</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.57</span> — Foil when scanning: in bulk scan, tap “✨ Foil” to save the next cards as foil, or tap Foil / Non-foil on a card in the list. When you scan a single card into the collection, the save window has a Foil button too. Foil cards get the foil price, and printings that only exist in foil (or not at all in foil) are set automatically</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.56</span> — Foil cards: glare and rainbows make the picture less clear, so the scanner now also accepts a card when several pictures in a row point to the same card. While it checks, it shows “Looks like …” — tilt the card a little if the glare is strong</div>
@@ -10928,10 +10929,90 @@ function batchAdd(card) {
     else quickAddToWishlist(card, foil);
     renderBatchPanel();
 }
+// ── v8.59: SCAN FØRST, SLÅ OP BAGEFTER ──
+// I bulk-scan lægges et genkendt kort straks på listen, og opslaget hos Scryfall
+// (pris, billede, foil-muligheder) sker i baggrunden i en kø. Uden net venter køen
+// og prøver igen. Køen gemmes, så intet går tabt hvis appen lukkes.
+const _PENDING_KEY = 'mh_scan_pending';
+let _pendQueue = [], _pendBusy = false;
+function _pendSave() {
+    try { localStorage.setItem(_PENDING_KEY, JSON.stringify(_pendQueue.filter(q => q.item.qty > 0).map(q => ({ ...q.item, target: q.target })))); } catch (e) {}
+}
+function _pendLoad() {
+    try {
+        const a = JSON.parse(localStorage.getItem(_PENDING_KEY) || '[]');
+        if (!a.length) return;
+        _pendQueue = a.map(x => ({ item: x, target: x.target || 'collection' })).concat(_pendQueue);
+    } catch (e) {}
+}
+function batchAddPending(pick) {
+    const key = `p:${pick.set}/${pick.cn}/${pick.lang}/${batchFoil ? 'f' : 'n'}`;
+    const ex = batchItems.find(x => x.key === key && x.pending);
+    if (ex) ex.qty++;
+    else {
+        const item = { key, pending: true, name: pick.name, set: pick.set, cn: pick.cn, lang: pick.lang,
+                       foil: batchFoil, qty: 1, price: 0, thumb: '' };
+        batchItems.push(item);
+        _pendQueue.push({ item, target: batchTarget });
+    }
+    _pendSave(); renderBatchPanel(); _pendRun();
+}
+async function _pendRun() {
+    if (_pendBusy) return;
+    _pendBusy = true;
+    try {
+        while (_pendQueue.length) {
+            const q = _pendQueue[0], it = q.item;
+            if (it.qty <= 0) { _pendQueue.shift(); _pendSave(); continue; }
+            let data = null;
+            try { data = await _lookupCollector({ set: it.set, num: it.cn, lang: it.lang && it.lang !== 'en' ? it.lang : '' }); } catch (e) {}
+            if (!data) {                               // net væk eller fejl: vent og prøv igen
+                it.failed = (it.failed || 0) + 1; renderBatchPanel();
+                await new Promise(r => setTimeout(r, Math.min(30000, 3000 * it.failed)));
+                continue;
+            }
+            const card = _cardFromScryfall(data);
+            const foil = _scanFoilFor(card, it.foil);
+            const n = it.qty;
+            if (q.target === 'collection') { _colAdd(card, foil, n); saveCollection(); updateCollectionView(); }
+            else await quickAddToWishlist(card, foil, n);
+            const key = foil ? card.id + '_foil' : card.id;
+            const idx = batchItems.indexOf(it);
+            if (idx >= 0) {
+                const other = batchItems.find(x => x.key === key && x !== it);
+                if (other) { other.qty += n; batchItems.splice(idx, 1); }
+                else Object.assign(it, card, { key, foil, price: _foilPrice(card, foil), pending: false, failed: 0 });
+            }
+            if ((_foilPrice(card, foil) || 0) * (rates.DKK || 7.46) >= BIG_HIT_DKK) sndCaChing();
+            addScanHistory(card);
+            _pendQueue.shift(); _pendSave(); renderBatchPanel();
+            await new Promise(r => setTimeout(r, 110));   // Scryfall: højst ca. 10 kald i sekundet
+        }
+    } finally { _pendBusy = false; }
+}
+_pendLoad();                       // kortene fra sidst — køres når appen er klar
+setTimeout(_pendRun, 2500);
+// Kaldes fra scanneren med et kort billedgenkendelsen har fundet (endnu uden opslag)
+function _scanPendingCard(pick, isAuto) {
+    const status = document.getElementById('scan-status');
+    if (isAuto && _lastQuickName === pick.name && !_recCardRemoved) {
+        status.innerText = `⏸ ${pick.name} has been counted — tap + in the list for more copies`;
+        status.style.color = 'var(--muted)';
+        return;
+    }
+    _recCardRemoved = false; _lastQuickName = pick.name; _lastQuickId = null;
+    sndScanOk(); vib([30, 20, 40]);
+    batchAddPending(pick);
+    const n = batchItems.reduce((s, x) => s + x.qty, 0);
+    status.innerText = `✅ ${pick.name} (${String(pick.set).toUpperCase()}) scanned (${n} scanned)`;
+    status.style.color = 'var(--green)';
+}
+
 // Skift foil på et kort i listen (flytter alle eksemplarer)
 function batchToggleFoil(key) {
     const item = batchItems.find(x => x.key === key);
     if (!item) return;
+    if (item.pending) { item.foil = !item.foil; _pendSave(); renderBatchPanel(); vib(15); return; }
     const to = !item.foil;
     if (to !== _scanFoilFor(item, to)) return toast(to ? 'This printing does not exist in foil' : 'This printing only exists in foil', '#e74c3c');
     if (batchTarget === 'collection') {
@@ -10973,7 +11054,7 @@ function renderBatchPanel() {
                 <b>${c.qty}</b>
                 <button onclick="batchChangeQty('${_safeHTML(c.key)}',1)" aria-label="One more">+</button>
             </div>
-            <div style="font-size:12px;font-weight:800;color:${big?'var(--gold-lt)':'var(--green)'};white-space:nowrap;min-width:52px;text-align:right;">${fmt((c.price||0)*c.qty)}</div>
+            <div style="font-size:12px;font-weight:800;color:${big?'var(--gold-lt)':'var(--green)'};white-space:nowrap;min-width:52px;text-align:right;">${c.pending ? (c.failed ? '<span title="Waiting for the network" style="color:var(--muted)">📡 …</span>' : '<span style="color:var(--muted)">⏳</span>') : fmt((c.price||0)*c.qty)}</div>
         </div>`;
     }).join('');
 }
@@ -10982,6 +11063,11 @@ function renderBatchPanel() {
 function batchChangeQty(key, delta) {
     const item = batchItems.find(x => x.key === key);
     if (!item) return;
+    if (item.pending) {                            // endnu ikke slået op: kun listen ændres
+        item.qty += delta;
+        if (item.qty <= 0) batchItems.splice(batchItems.indexOf(item), 1);
+        _pendSave(); renderBatchPanel(); vib(15); return;
+    }
     const id = item.id;
     if (delta > 0) {
         item.qty++;
@@ -11008,6 +11094,11 @@ function batchChangeQty(key, delta) {
 function batchUndoLast() {
     const last = batchItems[batchItems.length - 1];
     if (!last) return toast('No cards to undo', '#e74c3c');
+    if (last.pending) {
+        last.qty--; if (last.qty <= 0) batchItems.pop();
+        _pendSave(); _lastQuickName = ''; renderBatchPanel(); vib(20);
+        return toast(`↩ ${last.name} removed`, '#555e7a');
+    }
     // Træk én fra i målet
     if (batchTarget === 'collection') {
         _colRemove(last.id, last.foil, 1);
@@ -11024,6 +11115,8 @@ function batchUndoLast() {
 }
 
 function finishBatch() {
+    const waiting = batchItems.filter(x => x.pending).reduce((s,x) => s + x.qty, 0);
+    if (waiting) setTimeout(() => toast(`⏳ ${waiting} cards are still being looked up — they are saved automatically`), 2600);
     const qty = batchItems.reduce((s,x) => s + x.qty, 0);
     const val = batchItems.reduce((s,x) => s + (x.price > 0 ? x.price * x.qty : 0), 0);
     const where = batchTarget === 'collection' ? 'the collection' : 'the wishlist';
@@ -11034,12 +11127,12 @@ function finishBatch() {
     if (qty) toast(`✓ ${qty} cards (${fmt(val)}) added to ${where}`);
 }
 
-async function quickAddToWishlist(card, foil) {
+async function quickAddToWishlist(card, foil, n = 1) {
     const fallback = { id: card.id, _listKey: card.id, name: card.name,
         set: (card.set||'').toUpperCase(), setName: card.setName || card.set,
-        price: _foilPrice(card, !!foil), foil: !!foil, amount: 1,
+        price: _foilPrice(card, !!foil), foil: !!foil, amount: n,
         img: card.img, thumb: card.thumb || card.img, imgBack: card.imgBack || '' };
-    const res = await wishAddByName(card.name, !!foil, 1, fallback);
+    const res = await wishAddByName(card.name, !!foil, n, fallback);
     toast(res.cheapest ? `✓ ${card.name} on the wishlist — cheapest: ${res.card.set_name}` : `✓ ${card.name} on the wishlist`);
 }
 
@@ -11677,8 +11770,18 @@ async function _scanSuccess(data, isAuto, artHash, exact) {
         } catch (e) { /* uden match beholder vi det oprindelige tryk */ }
     }
 
+    const card = _cardFromScryfall(data);
+    // Dyrt kort? → kasse-lyd + kraftigere vibration, ellers almindeligt bip
+    const priceDkk = (card.price > 0 ? card.price : 0) * (rates.DKK || 7.46);
+    const bigHit = priceDkk >= BIG_HIT_DKK;
+    if (bigHit) { sndCaChing(); vib([40,30,60,30,90]); }
+    else        { sndScanOk();  vib([30,20,40]); }
+    addScanHistory(card);
+    return _scanAfterCard(card, isAuto, bigHit, status, data, artHash, exact);
+}
+function _cardFromScryfall(data) {
     const price = data.prices?.eur ? +data.prices.eur : (data.prices?.usd ? +data.prices.usd/rates.USD : 0);
-    const card = {
+    return {
         id: data.id, name: data.name, set: data.set, setName: data.set_name, price,
         img:     data.image_uris?.normal || data.card_faces?.[0]?.image_uris?.normal || '',
         thumb:   data.image_uris?.small  || data.card_faces?.[0]?.image_uris?.small  || '',
@@ -11688,13 +11791,8 @@ async function _scanSuccess(data, isAuto, artHash, exact) {
         priceFoil: data.prices?.eur_foil ? +data.prices.eur_foil : (data.prices?.usd_foil ? +data.prices.usd_foil/rates.USD : -1),
         finishes: data.finishes || []
     };
-    // Dyrt kort? → kasse-lyd + kraftigere vibration, ellers almindeligt bip
-    const priceDkk = (card.price > 0 ? card.price : 0) * (rates.DKK || 7.46);
-    const bigHit = priceDkk >= BIG_HIT_DKK;
-    if (bigHit) { sndCaChing(); vib([40,30,60,30,90]); }
-    else        { sndScanOk();  vib([30,20,40]); }
-    addScanHistory(card);
-
+}
+async function _scanAfterCard(card, isAuto, bigHit, status, data, artHash, exact) {
     if (batchMode) {
         // Masse-scan: samme kort accepteres først igen når det har forladt rammen
         if (_lastQuickId === card.id && !_sceneChanged) {
@@ -12690,6 +12788,12 @@ async function _recognizeByImage(card, log, extra) {
             }
         } catch (e) {}
     }
+    if (extra?.defer) {                           // v8.59: bulk-scan slår op bagefter
+        _lastRecKey = _recKey(pick); _lastRecKeyName = pick.name; _recGoneCount = 0;
+        _recShowSeen(card, true);
+        log && log.push(`🧠 Recognised by image: <b>${_safeHTML(pick.name)}</b> · ${String(pick.set).toUpperCase()} #${pick.cn} (${Math.round(pick.score * 100)}, ${res.ms} ms)`);
+        return { _pending: true, ...pick };
+    }
     const data = await _lookupCollector({ set: pick.set, num: pick.cn, lang: pick.lang !== 'en' ? pick.lang : '' });
     if (!data) return null;
     _lastRecKey = _recKey(pick); _lastRecKeyName = pick.name; _recGoneCount = 0;
@@ -12799,7 +12903,8 @@ async function analyzeFromVideo(showPreview) {
             const fc = _cv('recfc', 500, 700);
             fc.getContext('2d').drawImage(f, 0, 0, 500, 700);
             const log = [];
-            const data = await _recognizeByImage(fc, log, { area, auto: !showPreview });
+            const data = await _recognizeByImage(fc, log, { area, auto: !showPreview, defer: batchMode });
+            if (data?._pending) { _scanPendingCard(data, true); return true; }
             if (data) {
                 if (showPreview) {
                     document.getElementById('photo-preview').style.display = 'block';
@@ -13401,7 +13506,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.58 · Arcane';
+const APP_VERSION = '8.59 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
