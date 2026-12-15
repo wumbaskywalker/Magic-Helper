@@ -3,8 +3,9 @@
 #
 #  - Når du uploader nye filer til main: siden udgives, og den forrige database
 #    kopieres med uændret (tager et par minutter).
-#  - Hver mandag nat og når du trykker "Run workflow": nye kort fra Scryfall får
-#    fingeraftryk. Første gang tager det 1-2 timer, derefter få minutter.
+#  - Hver nat og når du trykker "Run workflow": nye kort fra Scryfall får
+#    fingeraftryk. Første gang kan det tage flere kørsler (højst ~4,5 timer hver);
+#    en delvis database udgives undervejs, og næste kørsel fortsætter.
 #  - Går databasen galt, udgives siden alligevel med den forrige database, og
 #    GitHub sender dig en mail om fejlen.
 name: Deploy site and card scan index
@@ -13,7 +14,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '23 2 * * 1'      # mandag 02:23 UTC
+    - cron: '23 2 * * *'      # hver nat 02:23 UTC (tager få minutter, når intet er nyt)
   workflow_dispatch:
     inputs:
       full:

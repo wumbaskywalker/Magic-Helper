@@ -90,6 +90,21 @@ def download(session: requests.Session, url: str, dest: Path):
 
 
 # ── Kortene ─────────────────────────────────────────────────────────────────
+_KEEP = ("name", "set", "collector_number", "lang", "games", "digital", "oversized",
+         "layout", "image_status", "image_uris", "card_faces", "released_at")
+
+
+def _slim(c: dict) -> dict:
+    """Kun de felter vi bruger - ellers fylder 100.000 kort flere GB i hukommelsen."""
+    out = {k: c[k] for k in _KEEP if k in c}
+    if "image_uris" in out:
+        out["image_uris"] = {"normal": out["image_uris"].get("normal")}
+    if "card_faces" in out:
+        out["card_faces"] = [{"name": f.get("name"), "image_uris": {"normal": (f.get("image_uris") or {}).get("normal")}}
+                             for f in out["card_faces"][:2]]
+    return out
+
+
 def _read_bulk(path: Path) -> list:
     """Læs Scryfalls bulk-fil: JSON-liste eller JSON Lines, evt. gzip-komprimeret."""
     import gzip
@@ -101,13 +116,13 @@ def _read_bulk(path: Path) -> list:
         while first and first.isspace():
             first = f.read(1)
         if first == "[":
-            return json.loads(first + f.read())
+            return [_slim(c) for c in json.loads(first + f.read())]
         cards = []
         line = first + f.readline()
         while line:
             line = line.strip().rstrip(",")
             if line and line not in ("[", "]"):
-                cards.append(json.loads(line))
+                cards.append(_slim(json.loads(line)))
             line = f.readline()
         return cards
 
@@ -250,45 +265,50 @@ def fetch_image(session, entry, image_dir: Path | None):
     return None
 
 
-def embed_new(entries: list, todo: list, model_path: Path, session, image_dir, workers: int) -> dict:
+def fetch_and_prepare(session, entry, image_dir):
+    """Hent og forbered ét billede (i en tråd). Returnerer modellens input eller None."""
+    try:
+        img = fetch_image(session, entry, image_dir)
+        return None if img is None else preprocess(img)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def embed_new(todo: list, model_path: Path, session, image_dir, workers: int, deadline: float) -> dict:
+    """Regn fingeraftryk ud i portioner, så hukommelsen holdes nede (før lå alle
+    100.000 billeder i hukommelsen på én gang, og GitHubs maskine gik ned).
+    Stopper ved deadline; resten tages ved næste kørsel."""
     import onnxruntime as ort
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = max(1, (os.cpu_count() or 2))
+    # Lad én kerne være fri, så GitHubs runner-proces ikke sultes
+    opts.intra_op_num_threads = max(1, (os.cpu_count() or 2) - 1)
     sess = ort.InferenceSession(str(model_path), opts, providers=["CPUExecutionProvider"])
     inp = sess.get_inputs()[0]
     in_dtype = np.float16 if inp.type == "tensor(float16)" else np.float32
-    log("model input", inp.name, inp.shape, inp.type)
-    result, failed = {}, 0
-    batch_x, batch_k = [], []
+    log("model input", inp.name, inp.shape, inp.type, "threads", opts.intra_op_num_threads)
+    result, failed, done = {}, 0, 0
     t0 = time.time()
-
-    def flush():
-        if not batch_x:
-            return
-        z = sess.run(None, {inp.name: np.stack(batch_x).astype(in_dtype)})[0].astype(np.float32)
-        z /= np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-12)
-        for k, q in zip(batch_k, quantize(z)):
-            result[k] = q
-        batch_x.clear(); batch_k.clear()
-
+    CHUNK, BATCH = 256, 32
     with cf.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(fetch_image, session, e, image_dir): e for e in todo}
-        for i, fut in enumerate(cf.as_completed(futures), 1):
-            e = futures[fut]
-            try:
-                img = fut.result()
-                if img is None:
-                    failed += 1
-                else:
-                    batch_x.append(preprocess(img)); batch_k.append(e["key"])
-            except Exception:  # noqa: BLE001
-                failed += 1
-            if len(batch_x) >= 32:
-                flush()
-            if i % 2000 == 0:
-                rate = i / (time.time() - t0)
-                log(f"{i}/{len(todo)} images ({rate:.0f}/s, ~{(len(todo) - i) / max(rate, 1e-6) / 60:.0f} min left, {failed} failed)")
-    flush()
+        for c0 in range(0, len(todo), CHUNK):
+            if time.time() > deadline:
+                log(f"time budget used — stopping after {done} images; the next run continues")
+                break
+            chunk = todo[c0:c0 + CHUNK]
+            arrays = list(pool.map(lambda e: fetch_and_prepare(session, e, image_dir), chunk))
+            ok = [(e["key"], x) for e, x in zip(chunk, arrays) if x is not None]
+            failed += len(chunk) - len(ok)
+            del arrays
+            for b0 in range(0, len(ok), BATCH):
+                part = ok[b0:b0 + BATCH]
+                z = sess.run(None, {inp.name: np.stack([x for _, x in part]).astype(in_dtype)})[0].astype(np.float32)
+                z /= np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-12)
+                for (k, _), q in zip(part, quantize(z)):
+                    result[k] = q
+            done += len(chunk)
+            if done % 2048 < CHUNK:
+                rate = done / max(time.time() - t0, 1e-6)
+                log(f"{done}/{len(todo)} images ({rate:.0f}/s, ~{(len(todo) - done) / max(rate, 1e-6) / 60:.0f} min left, {failed} failed)")
     log(f"embedded {len(result)} new images, {failed} failed")
     return result
 
@@ -326,14 +346,15 @@ def write_index(out: Path, entries: list, vectors: dict, model_info: dict, model
     index = {
         "format": FORMAT,
         "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "count": len(keep), "dims": DIMS, "quant": "int8-per-vector",
+        "count": len(keep), "total": len(entries), "complete": len(keep) >= len(entries) * 0.995,
+        "dims": DIMS, "quant": "int8-per-vector",
         "input": {"width": WIDTH, "height": HEIGHT, "mean": MEAN.tolist(), "std": STD.tolist(), "layout": "NCHW"},
         "model": {"repo": HF_REPO, "run": model_info.get("run"), "license": "MIT", "files": model_files},
         "shards": shards, "meta": meta_name, "keys": keys_name,
     }
     (out / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     size = sum(f.stat().st_size for f in out.glob("*") if f.is_file()) / 1e6
-    log(f"wrote index: {len(keep)} entries, {len(shards)} shards, {size:.1f} MB")
+    log(f"wrote index: {len(keep)} of {len(entries)} entries, {len(shards)} shards, {size:.1f} MB")
 
 
 def main():
@@ -342,7 +363,8 @@ def main():
     ap.add_argument("--site-url", default="https://wumbaskywalker.github.io/Magic-Helper/")
     ap.add_argument("--mode", choices=["auto", "build", "mirror"], default="build",
                     help="auto: kopiér den forrige database hvis den findes, ellers byg")
-    ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--time-budget", type=float, default=270, help="minutter til nye billeder pr. kørsel")
     ap.add_argument("--limit", type=int, default=0, help="kun de N nyeste (test)")
     # lokal test
     ap.add_argument("--bulk"); ap.add_argument("--model"); ap.add_argument("--image-dir")
@@ -399,11 +421,14 @@ def main():
     todo = [e for e in entries if e["key"] not in vectors]
     log(f"reused {len(vectors)}, new {len(todo)}")
     if todo:
-        vectors.update(embed_new(entries, todo, out / model_files["fp32"], session,
-                                 Path(a.image_dir) if a.image_dir else None, a.workers))
-    if len(vectors) < 0.9 * len(entries):
-        log(f"too many images failed ({len(vectors)}/{len(entries)}) — not publishing")
+        vectors.update(embed_new(todo, out / model_files["fp32"], session,
+                                 Path(a.image_dir) if a.image_dir else None, a.workers,
+                                 time.time() + a.time_budget * 60))
+    if not vectors:
+        log("no card images could be embedded — not publishing")
         return 1
+    # En delvis database udgives også: den virker for de kort der er med, og næste
+    # kørsel regner resten ud (den forrige database genbruges).
     write_index(out, entries, vectors, model_info, model_files)
     return 0
 
