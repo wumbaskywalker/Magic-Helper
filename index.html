@@ -7754,6 +7754,13 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .mp-qr-scan-status { min-height: 38px; max-width: 340px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.45; }
 .mp-qr-scan-status.bad { color: #ff9d8f; }
 
+/* ── v8.49: Game Changer-kategorier i bracket-boksen ─────────────────── */
+.bracket-cat { font-style: normal; font-size: 10px; font-weight: 800; color: var(--muted); margin-left: 3px;
+    padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,.06); white-space: nowrap; }
+.bracket-cat.pfm { color: #ffb09f; background: rgba(231,76,60,.14); }
+.bracket-gc { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.bracket-gc .bracket-cat { margin-left: 0; }
+
 </style>
 </head>
 <body>
@@ -7844,6 +7851,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.49</span> — Commander update of 14 December 2026: the bracket estimate follows the new rules and names (Exhibition, Battlecruiser, Clash, High-Power, Unlimited) — Clash allows up to 3 Game Changers but no Permanent Fast Mana, High-Power up to 6, and any two-card combo or more than one extra-turn card means High-Power. The built-in Game Changers list is the new one with 59 cards in five categories. Griselbrand and Sylvan Primordial are legal again, and cards already in your decks now get their legality updated from Scryfall</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.48</span> — Join by scanning the host’s QR code inside the app (Connect → Join → Scan the host’s QR code). The camera opens right here, so you stay in the version on your home screen instead of ending up in a new Safari page</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.47</span> — Online games: the host can kick a player (Online → Kick). The phone is disconnected and cannot join that game again; the seat stays at the table and the host controls it. New spectator screen: join from a tablet, laptop or TV and tap “Just watch” to show the whole table without taking a seat, with an upright layout for a standing screen</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.46</span> — Online games are far steadier: every phone owns the numbers on its own seat, so life totals no longer jump back when a message is lost or the host’s phone has been locked. The app reconnects by itself after the screen lock, a lost network or a reload, and takes your seat back. Joining shows the table at once, even if the host’s phone is asleep, and room codes no longer mix up 0/O and 1/I. New: tap Online in the game bar to see who is connected and to leave the online game (the host ends it for everyone). Restart in an online game starts a new game for the whole table, and the host controls seats that have no phone</div>
@@ -12930,7 +12938,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.48 · Arcane';
+const APP_VERSION = '8.49 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
@@ -18558,6 +18566,68 @@ function renderDeckList() {
 }
 renderDeckList();
 
+// ── Lovlighed for kort der allerede ligger i et deck ──
+// Hvert kort gemmer sin lovlighed fra Scryfall, da det blev lagt i decket. Før
+// blev den aldrig opdateret, så et kort der blev unbannet (Griselbrand, Sylvan
+// Primordial 14-12-2026) blev ved med at stå som "Banned". Nu hentes deckets
+// kort igen fra Scryfall højst én gang i døgnet, når decket åbnes. Indtil det er
+// sket, rettes de seneste ændringer med det samme ud fra listen her.
+const LEGALITY_CHANGES = [   // [dato, format, kort, ny status]
+    ['2026-12-14', 'commander', 'Griselbrand', 'legal'],
+    ['2026-12-14', 'commander', 'Sylvan Primordial', 'legal'],
+];
+function _deckLegality(deck, card, fmt) {
+    const fresh = String(deck.legalAt || '');
+    const key = _deckMatchKey(card.name);
+    for (const [date, f, name, status] of LEGALITY_CHANGES) {
+        if (f === fmt && fresh < date && _deckMatchKey(name) === key) return status;
+    }
+    return card.legalities ? card.legalities[fmt] : undefined;
+}
+const _legalRefreshing = new Set(), _legalFailedAt = {};
+async function refreshDeckLegalities(deck) {
+    if (!deck || !Array.isArray(deck.cards) || !deck.cards.length || !navigator.onLine) return;
+    if (_legalRefreshing.has(deck.id)) return;
+    if (deck.legalAt && Date.now() - new Date(deck.legalAt).getTime() < 864e5) return;
+    if (_legalFailedAt[deck.id] && Date.now() - _legalFailedAt[deck.id] < 9e5) return;   // fejlede: vent et kvarter
+    const ids = [...new Set(deck.cards.map(c => String(c.id || '')).filter(id => /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)))];
+    if (!ids.length) return;
+    _legalRefreshing.add(deck.id);
+    try {
+        const byId = {};
+        for (let i = 0; i < ids.length; i += 75) {
+            const r = await fetch('https://api.scryfall.com/cards/collection', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ identifiers: ids.slice(i, i + 75).map(id => ({ id })) })
+            });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const data = await r.json();
+            (data.data || []).forEach(c => { byId[c.id] = c; });
+            if (i + 75 < ids.length) await new Promise(res => setTimeout(res, 150));   // Scryfall beder om pauser
+        }
+        let changed = false;
+        deck.cards.forEach(c => {
+            const f = byId[c.id];
+            if (!f) return;
+            if (f.legalities && JSON.stringify(f.legalities) !== JSON.stringify(c.legalities || {})) { c.legalities = f.legalities; changed = true; }
+            // Kort importeret uden type- og farvedata får dem med det samme
+            if (!c.typeLine && f.type_line) {
+                c.typeLine = f.type_line; c.colorIdentity = f.color_identity || []; c.colors = f.colors || [];
+                c.cmc = f.cmc || 0; if (!c.manaCost) c.manaCost = f.mana_cost || f.card_faces?.[0]?.mana_cost || '';
+                changed = true;
+            }
+        });
+        deck.legalAt = new Date().toISOString();
+        saveDecks();
+        if (changed && activeDeckId === deck.id) renderDeckEditor();
+    } catch (e) {
+        _legalFailedAt[deck.id] = Date.now();
+    } finally {
+        _legalRefreshing.delete(deck.id);
+    }
+}
+
 // ── Commander-tjek ────────────────────────────
 // Legality-feltet så kun på banned / not legal. Her tjekkes også de tre
 // deckbygningsregler: 100 kort inkl. commander, højst ét af hvert kort (basic
@@ -18681,8 +18751,9 @@ function renderDeckEditor() {
 
     // Legality
     const fmt_key = deck.format||'commander';
-    const illegal = cards.filter(c=>c.legalities&&c.legalities[fmt_key]==='not_legal');
-    const banned  = cards.filter(c=>c.legalities&&c.legalities[fmt_key]==='banned');
+    const illegal = cards.filter(c=>_deckLegality(deck,c,fmt_key)==='not_legal');
+    const banned  = cards.filter(c=>_deckLegality(deck,c,fmt_key)==='banned');
+    refreshDeckLegalities(deck);   // i baggrunden, højst én gang i døgnet
     const legEl = document.getElementById('deck-legality-info');
     if (!cards.length) {
         legEl.innerHTML = '<span style="color:var(--muted);">Add cards to check legality.</span>';
@@ -22917,21 +22988,31 @@ function showAccum(id, amt, type) {
     // Scryfall vedligeholder "is:gamechanger" efter Wizards' officielle liste.
     // Den indbyggede liste er kun et udgangspunkt, indtil appen har hentet
     // den rigtige én gang. UI'et viser altid hvilken kilde tallet bygger på.
-    const GC_SEED = [
-        'Ancient Tomb','Gaea’s Cradle','Serra’s Sanctum','The Tabernacle at Pendrell Vale',
-        'Chrome Mox','Mox Diamond','Jeweled Lotus','Lion’s Eye Diamond','Mana Vault','Grim Monolith',
-        'The One Ring','Trinisphere','Glacial Chasm','Grim Tutor',
-        'Demonic Tutor','Vampiric Tutor','Imperial Seal','Enlightened Tutor','Mystical Tutor','Worldly Tutor',
-        'Survival of the Fittest','Food Chain','Necropotence','Ad Nauseam','Bolas’s Citadel',
-        'Cyclonic Rift','Expropriate','Force of Will','Fierce Guardianship','Deflecting Swat',
-        'Rhystic Study','Mystic Remora','Smothering Tithe','Consecrated Sphinx','Mana Drain',
-        'Thassa’s Oracle','Underworld Breach','Jeska’s Will','Gamble','Intuition',
-        'Drannith Magistrate','Opposition Agent','Tergrid, God of Fright','Notion Thief',
-        'Grand Arbiter Augustin IV','Kinnan, Bonder Prodigy','Yuriko, the Tiger’s Shadow',
-        'Winota, Joiner of Forces','Najeela, the Blade-Blossom','Urza, Lord High Artificer',
-        'Vorinclex, Voice of Hunger','Seedborn Muse','Braids, Cabal Minion','Aura Shards',
-        'Sway of the Stars','Coalition Victory','Panoptic Mirror','Mishra’s Workshop'
-    ];
+    // Wizards' liste pr. 14. december 2026 (59 kort i fem kategorier).
+    // Kategorien betyder noget: Bracket 3 må ikke have "Permanent Fast Mana".
+    // Scryfall kender ikke kategorierne, så de står her - opdatér dem sammen
+    // med listen, når Wizards ændrer den (næste gang 8. marts 2027).
+    const GC_UPDATED = '2026-12-14';
+    const GC_CATEGORIES = {
+        'Disruption': ['Aura Shards','Braids, Cabal Minion','Cyclonic Rift','Drannith Magistrate','Farewell',
+            'Fierce Guardianship','Force of Will','Glacial Chasm','Grand Arbiter Augustin IV','Humility',
+            'Narset, Parter of Veils','Notion Thief','Opposition Agent','Orcish Bowmasters',
+            'Teferi\'s Protection','Tergrid, God of Fright','The Tabernacle at Pendrell Vale'],
+        'Tutors': ['Crop Rotation','Demonic Consultation','Demonic Tutor','Enlightened Tutor','Entomb','Gamble',
+            'Gifts Ungiven','Imperial Seal','Intuition','Mystical Tutor','Natural Order','Survival of the Fittest',
+            'Tainted Pact','Vampiric Tutor','Worldly Tutor'],
+        'Resource Advantage': ['Bolas\'s Citadel','Field of the Dead','Griselbrand','Jeska\'s Will','Mana Drain',
+            'Necropotence','Rhystic Study','Seedborn Muse','Smothering Tithe','Sylvan Primordial','The One Ring'],
+        'Permanent Fast Mana': ['Ancient Tomb','Chrome Mox','Gaea\'s Cradle','Gemstone Caverns','Grim Monolith',
+            'Lion\'s Eye Diamond','Mana Vault','Mishra\'s Workshop','Mox Amber','Mox Diamond','Mox Opal','Serra\'s Sanctum'],
+        'Combo Pieces': ['Ad Nauseam','Displacer Kitten','Thassa\'s Oracle','Underworld Breach']
+    };
+    const GC_SEED = Object.values(GC_CATEGORIES).flat();
+    // Kort der kom på ved seneste ændring: indtil en måned efter, tager vi kun
+    // Scryfalls liste, hvis den har dem med (ellers er Scryfall ikke opdateret endnu).
+    const GC_LATEST_ADDS = ['Griselbrand','Sylvan Primordial','Entomb','Demonic Consultation','Tainted Pact',
+        'Displacer Kitten','Mana Drain','Mox Opal','Mox Amber','Gemstone Caverns'];
+    const GC_CHECK_UNTIL = '2027-01-15';
 
     const EXTRA_TURNS = [
         'Time Warp','Temporal Manipulation','Capture of Jingzhou','Temporal Mastery','Time Stretch',
@@ -22947,6 +23028,8 @@ function showAccum(id, amt, type) {
         'Tangle Wire','Global Ruin','Mana Vortex','Death Cloud','Sunder','Boil','Ruination'
     ];
 
+    // Tutors og anden hurtig mana tæller ikke længere i brackets (fjernet i oktober
+    // 2025). Listerne bruges kun til at vise dem som oplysning.
     const TUTORS = [
         'Demonic Tutor','Vampiric Tutor','Imperial Seal','Grim Tutor','Diabolic Intent','Diabolic Tutor',
         'Enlightened Tutor','Mystical Tutor','Worldly Tutor','Personal Tutor','Sylvan Tutor',
@@ -22979,14 +23062,35 @@ function showAccum(id, amt, type) {
         tutors:       toSet(TUTORS),
         fastMana:     toSet(FAST_MANA)
     };
+    const GC_CATEGORY_OF = new Map();
+    Object.entries(GC_CATEGORIES).forEach(([cat, list]) => list.forEach(n => GC_CATEGORY_OF.set(norm(n), cat)));
+    const isPermanentFastMana = name => GC_CATEGORY_OF.get(norm(name)) === 'Permanent Fast Mana';
+    // Sol Ring er ikke en Game Changer: "Every Commander deck gets a Sol Ring."
+
+    // Brackets pr. 14. december 2026 (Wizards: "Commander Brackets Beta Update")
+    const BRACKETS = {
+        1: { name: 'Exhibition',   turns: '~9 turns' },
+        2: { name: 'Battlecruiser', turns: '~8 turns' },
+        3: { name: 'Clash',        turns: '~7 turns' },
+        4: { name: 'High-Power',   turns: '~5 turns' },
+        5: { name: 'Unlimited',    turns: 'anything goes' }
+    };
 
     // ── Game Changers: hent fra Scryfall, gem lokalt ──────────────────
     const GC_KEY = 'mtg_gamechangers';
     let gcState = { names: toSet(GC_SEED), source: 'seed', fetched: null };
 
+    // Er Scryfalls liste opdateret efter Wizards' seneste ændring?
+    const gcLooksCurrent = names => {
+        if (new Date().toISOString().slice(0, 10) > GC_CHECK_UNTIL) return true;
+        const have = toSet(names);
+        return GC_LATEST_ADDS.every(n => have.has(norm(n)));
+    };
     try {
         const saved = JSON.parse(localStorage.getItem(GC_KEY) || 'null');
-        if (saved && Array.isArray(saved.names) && saved.names.length) {
+        // En liste hentet før seneste ændring er forældet - brug den indbyggede, til en ny er hentet.
+        if (saved && Array.isArray(saved.names) && saved.names.length
+            && String(saved.fetched || '') >= GC_UPDATED && gcLooksCurrent(saved.names)) {
             gcState = { names: toSet(saved.names), source: 'scryfall', fetched: saved.fetched };
         }
     } catch (e) { /* beskadiget post — brug den indbyggede liste */ }
@@ -22998,6 +23102,7 @@ function showAccum(id, amt, type) {
         // hentet inden for et døgn? så lad være
         if (gcState.source === 'scryfall' && gcState.fetched &&
             Date.now() - new Date(gcState.fetched).getTime() < 864e5) return Promise.resolve(false);
+        // Fejlede sidst (eller var Scryfall ikke opdateret)? Vent lidt.
         // Fejlede sidst? Vent et kvarter. Uden denne pause ville hvert eneste
         // kald til renderDeckEditor sætte nye Scryfall-kald i gang, og appens
         // egen kortsøgning kunne blive ramt af rate limiting.
@@ -23016,6 +23121,9 @@ function showAccum(id, amt, type) {
                 if (url) await new Promise(r => setTimeout(r, 120)); // Scryfall beder om pauser
             }
             if (!names.length) throw new Error('tom liste');
+            // Har Scryfall ikke nået at opdatere efter Wizards' ændring, beholder vi
+            // den indbyggede liste og prøver igen senere.
+            if (!gcLooksCurrent(names)) throw new Error('Scryfall not updated yet');
             const fetched = new Date().toISOString();
             // Tag listen i brug med det samme. Hvis browserens lager er fyldt op
             // (store samlinger kan nå grænsen), må det IKKE kaste listen væk og
@@ -23335,33 +23443,44 @@ function showAccum(id, amt, type) {
         const twoCardIds = new Set(combos ? combos.twoCard || [] : []);
         hits.twoCardCombos = combos ? combos.included.filter(v => twoCardIds.has(v.id)).map(v => v.cards.join(' + ')) : [];
 
+        // Reglerne pr. 14. december 2026 (gælder "unless players agree otherwise"):
+        //   1 Exhibition / 2 Battlecruiser: ingen Game Changers, ingen 2-korts-combos,
+        //     højst ét ekstra-tur-kort, ingen mass land denial. Samme kortregler -
+        //     forskellen er hensigten (tema frem for styrke), så det kan vi ikke se.
+        //   3 Clash: højst 3 Game Changers og ingen af dem Permanent Fast Mana; ellers som 2.
+        //   4 High-Power: højst 6 Game Changers, heraf højst 3 Permanent Fast Mana.
+        //     Ekstra ture og 2-korts-combos er tilladt. Ingen mass land denial.
+        //   5 Unlimited: ingen begrænsninger.
+        // Tutors tæller ikke længere.
         const gc = hits.gameChangers.length;
-        let bracket, label, why;
-
-        if (hits.landDenial.length || hits.extraTurns.length >= 3 || gc > 3) {
-            bracket = 4; label = 'Optimized';
-            why = hits.landDenial.length ? 'mass land denial'
-                : hits.extraTurns.length >= 3 ? 'several extra-turn spells'
-                : `${gc} Game Changers (more than 3)`;
+        hits.permanentFastMana = hits.gameChangers.filter(isPermanentFastMana);
+        const pfm = hits.permanentFastMana.length;
+        const turns = hits.extraTurns.length;
+        const combos2 = hits.twoCardCombos.length;
+        const reasons = [];
+        let bracket;
+        if (hits.landDenial.length || gc > 6 || pfm > 3) {
+            bracket = 5;
+            if (hits.landDenial.length) reasons.push('mass land denial');
+            if (gc > 6) reasons.push(`${gc} Game Changers (High-Power allows 6)`);
+            if (pfm > 3) reasons.push(`${pfm} Permanent Fast Mana Game Changers (High-Power allows 3)`);
+        } else if (gc > 3 || pfm > 0 || combos2 || turns > 1) {
+            bracket = 4;
+            if (gc > 3) reasons.push(`${gc} Game Changers (Clash allows 3)`);
+            if (pfm > 0) reasons.push(`Permanent Fast Mana (${hits.permanentFastMana[0]}${pfm > 1 ? ' +' + (pfm - 1) : ''}) — Clash allows none`);
+            if (combos2) reasons.push(`two-card combo (${hits.twoCardCombos[0]})`);
+            if (turns > 1) reasons.push(`${turns} extra-turn cards (Clash allows 1)`);
         } else if (gc >= 1) {
-            bracket = 3; label = 'Upgraded';
-            why = `${gc} Game Changer${gc === 1 ? '' : 's'} (3 or fewer)`;
-        } else if (hits.tutors.length || hits.extraTurns.length || hits.fastMana.length) {
-            bracket = 2; label = 'Core';
-            why = 'no Game Changers, but some tutors or fast mana';
+            bracket = 3;
+            reasons.push(`${gc} Game Changer${gc === 1 ? '' : 's'}, no Permanent Fast Mana`);
         } else {
-            bracket = 1; label = 'Exhibition';
-            why = 'no Game Changers, tutors, extra turns or fast mana';
+            bracket = 2;
+            reasons.push('no Game Changers, no two-card combos, no mass land denial');
         }
-
-        // Wizards: brackets 1-2 tillader ingen 2-kort-combos. Bracket 3 tillader dem
-        // kun hvis de ikke kan samles tidligt i spillet - det afgør vi ikke automatisk.
-        if (hits.twoCardCombos.length && bracket < 3) {
-            bracket = 3; label = 'Upgraded';
-            why = `two-card combo (${hits.twoCardCombos[0]}) — brackets 1–2 allow none`;
-        }
+        const label = BRACKETS[bracket].name;
+        const why = reasons.join(' · ');
         return { bracket, label, why, hits, cardCount: cards.length, combosChecked: !!combos,
-                 combosStale: !!(cached && !combos) };
+                 combosStale: !!(cached && !combos), lowNote: bracket === 2 };
     }
 
     const escapeHTML = value => String(value)
@@ -23385,36 +23504,41 @@ function showAccum(id, amt, type) {
         }
 
         const result = assessDeck(deck);
+        // Game Changers vises med deres kategori, så man kan se hvorfor fx en Mox
+        // løfter decket til High-Power.
+        const gcLabel = n => {
+            const cat = GC_CATEGORY_OF.get(norm(n));
+            return cat ? `${escapeHTML(n)} <em class="bracket-cat${cat === 'Permanent Fast Mana' ? ' pfm' : ''}">${escapeHTML(cat)}</em>` : escapeHTML(n);
+        };
         const groups = [
             ['Two-card combos', result.hits.twoCardCombos || [], '#ff8888'],
-            ['Game Changers', result.hits.gameChangers, 'var(--gold-lt)'],
+            ['Game Changers', result.hits.gameChangers, 'var(--gold-lt)', gcLabel],
             ['Mass land denial', result.hits.landDenial, '#ff8888'],
-            ['Extra turns', result.hits.extraTurns, '#ff8888'],
-            ['Tutors', result.hits.tutors, 'var(--muted)'],
-            ['Fast mana', result.hits.fastMana, 'var(--muted)']
+            ['Extra turns', result.hits.extraTurns, result.hits.extraTurns.length > 1 ? '#ff8888' : 'var(--muted)']
         ].filter(([, list]) => list.length);
 
         const source = gcState.source === 'scryfall'
             ? `Game Changers from Scryfall${gcState.fetched ? ' · ' + new Date(gcState.fetched).toLocaleDateString('en-GB') : ''}`
-            : 'Built-in Game Changers list — connect once to refresh from Scryfall';
+            : `Built-in Game Changers list (Wizards, ${new Date(GC_UPDATED).toLocaleDateString('en-GB')}) — updates from Scryfall when online`;
 
         box.innerHTML = `
             <div class="bracket-head">
                 <span class="bracket-number">${result.bracket}</span>
-                <span class="bracket-label">${result.label}<small>${escapeHTML(result.why)}</small></span>
+                <span class="bracket-label">${escapeHTML(result.label)}<small>${escapeHTML(result.why)}</small></span>
             </div>
-            ${groups.map(([title, list, color]) => `
+            ${groups.map(([title, list, color, fmtName]) => `
                 <div class="bracket-row">
                     <span class="bracket-row-title" style="color:${color};">${title} (${list.length})</span>
-                    <span class="bracket-row-cards">${list.map(n => escapeHTML(n)).join(', ')}</span>
+                    <span class="bracket-row-cards">${fmtName
+                        ? list.map(n => `<span class="bracket-gc">${fmtName(n)}</span>`).join('')
+                        : list.map(n => escapeHTML(n)).join(', ')}</span>
                 </div>`).join('')}
             <div class="bracket-note">
+                ${result.lowNote ? 'Bracket 1 (Exhibition) has the same card rules as Battlecruiser — it is for decks built around a theme or idea rather than power.<br>' : ''}
                 ${result.combosChecked
-                    ? `Estimate, including combos from Commander Spellbook.${(result.hits.twoCardCombos || []).length
-                        ? ' Bracket 3 only allows two-card combos that come online late in the game — if yours can win early, it is bracket 4.' : ''}`
-                    : result.combosStale
-                        ? 'Estimate. Two-card combos are not included — check them on Commander Spellbook from the Combos box below.'
-                        : 'Estimate. Two-card combos are not included — check them on Commander Spellbook from the Combos box below.'}
+                    ? 'Estimate, including two-card combos from Commander Spellbook.'
+                    : 'Estimate. Two-card combos are not included — check them with the Combos box below (any intended two-card combo means High-Power).'}
+                Brackets follow Wizards’ rules from ${new Date(GC_UPDATED).toLocaleDateString('en-GB')}; players can always agree otherwise.
                 <br>${escapeHTML(source)}
             </div>`;
     }
@@ -24050,7 +24174,8 @@ function showAccum(id, amt, type) {
     else hook();
     setTimeout(hook, 1200); // hvis funktionen defineres efter os
 
-    window.magicHelperInsights = { assessDeck, commanderSuggestions, refreshGameChangers, renderBracket, renderCombos, findCombos, deckSignature };
+    window.magicHelperInsights = { assessDeck, commanderSuggestions, refreshGameChangers, renderBracket, renderCombos, findCombos, deckSignature,
+        gameChangerCategory: name => GC_CATEGORY_OF.get(norm(name)) || '', _gcState: () => gcState };
 })();
 
 </script>
