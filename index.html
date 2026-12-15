@@ -7877,6 +7877,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.58</span> — Faster scanner: the picture is taken straight from the camera view instead of a full 4K still, the crop that worked last time is tried first, and automatic scanning checks the frame more often</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.57</span> — Foil when scanning: in bulk scan, tap “✨ Foil” to save the next cards as foil, or tap Foil / Non-foil on a card in the list. When you scan a single card into the collection, the save window has a Foil button too. Foil cards get the foil price, and printings that only exist in foil (or not at all in foil) are set automatically</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.56</span> — Foil cards: glare and rainbows make the picture less clear, so the scanner now also accepts a card when several pictures in a row point to the same card. While it checks, it shows “Looks like …” — tilt the card a little if the glare is strong</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.55</span> — Fixed on iPhone: after the first scanned card the camera picture shrank to a small, zoomed-out view in the middle of the frame. The scanner now takes its picture straight from the camera view, and the view follows along if the camera changes resolution</div>
@@ -12399,7 +12400,7 @@ function startAutoPilot() {
         } else {
             _setHint('👀 Hold the card still…');
         }
-    }, 420);
+    }, 300);   // v8.58: før 420 ms
 }
 function stopAutoPilot() { clearInterval(_autoIv); _autoIv = null; _prevHash = null; _lastDoneHash = null; _stableCount = 0; }
 
@@ -12459,7 +12460,7 @@ async function analyzeCardCanvas(card, log, extra) {
 
     // v8.50: kend kortet på billedet først — hurtigt og uafhængigt af teksten.
     // Er billedgenkendelsen i tvivl (eller ikke hentet), læses teksten som før.
-    const byImage = await _recognizeByImage(card, log, extra);
+    const byImage = extra?.skipRec ? null : await _recognizeByImage(card, log, extra);
     if (byImage) return { data: byImage, artHash };
     // Autoscanning med et godt bud (typisk foil): spring den langsomme tekstlæsning
     // over og tag et nyt billede med det samme i stedet
@@ -12547,7 +12548,7 @@ function _recRender(R) {
         el.textContent = `🧠 Downloading image recognition… ${Math.round(R.progress * 100)}% (only the first time)`;
     } else if (R.state === 'ready') {
         el.className = 'rec-status ready';
-        el.textContent = `🧠 Image recognition on · ${R.count.toLocaleString('en')} cards`;
+        el.textContent = `🧠 Image recognition on · ${R.count.toLocaleString('en')} cards · ${R.engine === 'webgpu' ? 'GPU' : 'CPU'}`;
     } else if (R.state === 'unavailable') {
         el.className = 'rec-status off';
         el.textContent = '🔤 Text reading only' + (R.error ? ` — ${R.error}` : '');
@@ -12558,7 +12559,9 @@ function _recRender(R) {
 //  3) mindre udsnit midt i rammen (kortet holdt længere væk)
 function _recCandidates(card, extra) {
     const out = [{ c: card, why: 'frame' }];
-    if (extra?.still && extra.box) {
+    if (extra?.area) {
+        try { out.push({ c: _normalizeCardFromImage(extra.area), why: 'found' }); } catch (e) {}
+    } else if (extra?.still && extra.box) {
         const { still } = extra, b = extra.box;
         const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
         const w = Math.min(still.width, b.w * 1.5), h = Math.min(still.height, b.h * 1.5);
@@ -12572,8 +12575,11 @@ function _recCandidates(card, extra) {
         const w = card.width * k, h = card.height * k;
         const c = _cv('recin' + k, Math.round(w), Math.round(h));
         c.getContext('2d').drawImage(card, (card.width - w) / 2, (card.height - h) / 2, w, h, 0, 0, c.width, c.height);
-        out.push({ c, why: 'inner' });
+        out.push({ c, why: 'inner' + k });
     }
+    // v8.58: prøv først det udsnit der virkede sidst (telefonen holdes typisk ens)
+    const i = out.findIndex(o => o.why === _recBestWhy);
+    if (i > 0) out.unshift(out.splice(i, 1)[0]);
     return out;
 }
 const _recSure = list => {
@@ -12583,7 +12589,7 @@ const _recSure = list => {
 
 // v8.56: Afstemning over flere billeder (foil). REC_SOFT = laveste lighed der tæller.
 const REC_SOFT = 0.36;
-let _recVotes = [], _recGuess = null;
+let _recVotes = [], _recGuess = null, _recBestWhy = 'frame';
 function _recVote(top) {
     const now = Date.now();
     _recVotes = _recVotes.filter(v => now - v.t < 6000);
@@ -12630,16 +12636,17 @@ async function _recognizeByImage(card, log, extra) {
     _lastRecKey = null;
     const R = window.MHRecognizer;
     if (!R || R.state !== 'ready') return null;
-    let res = null, used = card, ms = 0;
+    let res = null, used = card, ms = 0, why = 'frame';
     try {
         for (const cand of _recCandidates(card, extra)) {
             const r = await R.identify(cand.c);
             if (!r?.results?.length) continue;
             ms += r.ms;
-            if (!res || r.results[0].score > res.results[0].score) { res = r; used = cand.c; }
+            if (!res || r.results[0].score > res.results[0].score) { res = r; used = cand.c; why = cand.why; }
             // Sikkert og tydeligt træf: ingen grund til at prøve flere udsnit
-            if (_recSure(r.results) && r.results[0].score >= 0.65) break;
+            if (_recSure(r.results) && r.results[0].score >= 0.6) break;
         }
+        if (res && res.results[0].score >= REC_SOFT) _recBestWhy = why;
     } catch (e) { console.warn('[recognizer]', e); return null; }
     if (res) res.ms = ms;
     card = used;
@@ -12782,6 +12789,32 @@ let _lastGrabBox = null;
 async function analyzeFromVideo(showPreview) {
     const video = document.getElementById('camera-stream');
     if (!videoStream || !video.videoWidth) return false;
+    // v8.58: Hurtig vej med billedgenkendelsen: klip direkte fra videoen i lav opløsning
+    // (intet fuldt 4K-stillbillede). Kun hvis det ikke lykkes, tages den langsomme vej
+    // med stillbillede og tekstlæsning.
+    if (window.MHRecognizer?.state === 'ready') {
+        const f = _scanCropCanvas(0, 0, 1, 1, 0.5, 'recf');
+        const area = _scanCropCanvas(-0.25, -0.25, 1.5, 1.5, 0.35, 'reca');
+        if (f) {
+            const fc = _cv('recfc', 500, 700);
+            fc.getContext('2d').drawImage(f, 0, 0, 500, 700);
+            const log = [];
+            const data = await _recognizeByImage(fc, log, { area, auto: !showPreview });
+            if (data) {
+                if (showPreview) {
+                    document.getElementById('photo-preview').style.display = 'block';
+                    const pv = document.getElementById('photo-canvas');
+                    pv.width = fc.width; pv.height = fc.height;
+                    pv.getContext('2d').drawImage(fc, 0, 0);
+                    _photoStep(log.join('<br>'));
+                }
+                await _scanSuccess(data, true, null, true);
+                return true;
+            }
+            // Godt bud (foil) under autoscanning: nyt billede med det samme
+            if (!showPreview && _recGuess && Date.now() - _recGuess.t < 800) return false;
+        }
+    }
     // Beskær præcis dét sigtefeltet dækker — brugeren har lagt kortet i rammen
     // Tag et skarpt stillbillede og klip sigtefeltet ud af det
     const still = await _grabStill();
@@ -12815,7 +12848,8 @@ async function analyzeFromVideo(showPreview) {
         pv.getContext('2d').drawImage(card, 0, 0);
     }
     const log = [];
-    const { data, artHash } = await analyzeCardCanvas(card, log, still && g ? { still, box: _lastGrabBox, auto: !showPreview } : { auto: !showPreview });
+    const { data, artHash } = await analyzeCardCanvas(card, log, { ...(still && g ? { still, box: _lastGrabBox } : {}), auto: !showPreview,
+        skipRec: window.MHRecognizer?.state === 'ready' });   // allerede prøvet på den hurtige vej
     if (showPreview) _photoStep(log.join('<br>'));
     if (!data) return false;
     await _scanSuccess(data, true, artHash, true);
@@ -13367,7 +13401,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.57 · Arcane';
+const APP_VERSION = '8.58 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
