@@ -7870,6 +7870,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.55</span> — Fixed on iPhone: after the first scanned card the camera picture shrank to a small, zoomed-out view in the middle of the frame. The scanner now takes its picture straight from the camera view, and the view follows along if the camera changes resolution</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.54</span> — Bulk scan: a card lying in the frame is counted once, even if the light or your hand changes the picture. Set the number of copies with − and + on each card in the list. A small picture in the corner of the camera shows exactly what the scanner looked at (green border = recognised). The main camera starts at 1.5× zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.53</span> — Automatic scanning picks up the next card right away: the app now uses the image recognition to see whether a new card has been put in the frame, instead of waiting for the picture to change a lot. Take the card away and it is ready to scan the same card again</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.52</span> — The scanner finds the card by itself: it no longer has to fill the frame. The app tries the frame, the card it finds from the edges and smaller crops, and uses the one that matches best. New camera settings under the picture: choose the lens yourself (or Automatic) and set the zoom</div>
@@ -10656,6 +10657,8 @@ async function startCamera() {
     }
     await _preferMainLens(base);
     video.onloadedmetadata = () => { fitCameraBox(); };
+    // v8.55: Skifter kameraet opløsning undervejs, skal billedfeltet følge med
+    video.onresize = () => { fitCameraBox(); };
     fitCameraBox();
     await populateCameraList();
     // Lommelygte-knap hvis kameraet understøtter torch
@@ -12646,7 +12649,10 @@ async function _grabStill() {
     const track = videoStream?.getVideoTracks?.()[0];
     const vAspect = video.videoWidth / video.videoHeight;
 
-    if (track && typeof window.ImageCapture === 'function') {
+    // v8.55: Ikke på iPhone/iPad. Et foto-optag via ImageCapture omstiller kameraet, og
+    // bagefter viste Safari kun et lille, udzoomet billede midt i rammen.
+    const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (track && !ios && typeof window.ImageCapture === 'function') {
         try {
             if (!_imgCap || _imgCapTrack !== track) { _imgCap = new ImageCapture(track); _imgCapTrack = track; }
             const blob = await Promise.race([
@@ -13260,7 +13266,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.54 · Arcane';
+const APP_VERSION = '8.55 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
