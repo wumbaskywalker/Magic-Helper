@@ -7767,6 +7767,12 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .rec-status.loading { color:var(--gold); }
 .rec-status.off { opacity:.75; }
 
+/* v8.52 — kamera-indstillinger i scanneren */
+.cam-ctrl { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; justify-content:center; margin:8px 0 10px; font-size:12px; font-weight:700; color:var(--muted); }
+.cam-ctrl label { display:flex; align-items:center; gap:6px; }
+.cam-ctrl select { background:var(--bg-card); color:var(--text, #eee); border:1px solid var(--border-lit, rgba(255,255,255,.2)); border-radius:8px; padding:5px 8px; font-size:12px; max-width:200px; }
+.cam-ctrl input[type=range] { width:110px; accent-color:var(--gold); }
+
 </style>
 </head>
 <body>
@@ -7857,6 +7863,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.52</span> — The scanner finds the card by itself: it no longer has to fill the frame. The app tries the frame, the card it finds from the edges and smaller crops, and uses the one that matches best. New camera settings under the picture: choose the lens yourself (or Automatic) and set the zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.51</span> — No more fisheye in the scanner on iPhone: it now uses the main camera (1×) instead of the ultra-wide lens, with a little zoom so the card fills the frame from about 20–25 cm away, where the picture is sharp</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.50</span> — New scanner: the card is recognised from its picture instead of by reading the text. It compares the card with more than 100,000 paper cards from Scryfall in a fraction of a second, also for old cards, foils and cards in sleeves, and works the same on iPhone and Android. The first time you open the scanner it downloads the card database (about 40 MB, only once). If two printings share the same art, the set code at the bottom decides, and if the picture is unclear the text reader takes over as before</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.49</span> — Commander update of 14 December 2026: the bracket estimate follows the new rules and names (Exhibition, Battlecruiser, Clash, High-Power, Unlimited) — Clash allows up to 3 Game Changers but no Permanent Fast Mana, High-Power up to 6, and any two-card combo or more than one extra-turn card means High-Power. The built-in Game Changers list is the new one with 59 cards in five categories. Griselbrand and Sylvan Primordial are legal again, and cards already in your decks now get their legality updated from Scryfall</div>
@@ -8287,7 +8294,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
             <div id="collector-zone"></div>
         </div>
         <div id="scan-line"></div>
-        <div id="scan-guide">Fill the frame with the card — a dark background works best</div>
+        <div id="scan-guide">Hold the card inside the frame — it does not have to fill it</div>
         <div id="ocr-badge">Text reader: standard</div>
         <button id="torch-btn" onclick="toggleTorch()" title="Flashlight"
             style="display:none;position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:50%;
@@ -8298,6 +8305,11 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
              padding:5px 11px;font-size:11px;font-weight:700;color:#9fe8b5;backdrop-filter:blur(6px);">
             ⚙️ Automatic
         </div>
+    </div>
+
+    <div class="cam-ctrl" id="cam-ctrl">
+        <label>📷 Lens <select id="cam-lens" onchange="chooseLens(this.value)"></select></label>
+        <label id="cam-zoom-wrap">🔍 Zoom <input type="range" id="cam-zoom" min="1" max="3" step="0.1" value="1" oninput="chooseZoom(this.value)"><span id="cam-zoom-val">1.0×</span></label>
     </div>
 
     <button class="app-btn btn-gold" onclick="manualScanNow()">
@@ -11084,10 +11096,10 @@ function preprocess(canvas) {
 // ═══════════════════════════════════════════════
 function _camLabel(d, i) {
     const l = (d.label || '').toLowerCase();
-    if (l.includes('ultra')) return '🔬 Ultra-wide (macro — close up)';
+    if (l.includes('ultra')) return '🔬 Ultra-wide 0.5× (macro, fisheye)';
     if (l.includes('tele')) return '🔭 Telephoto (zoom)';
-    if (l.includes('dual') || l.includes('triple')) return '✨ Auto (switches lens automatically)';
-    if (l.includes('back') || l.includes('rear') || l.includes('environment')) return '📷 Main camera';
+    if (l.includes('dual') || l.includes('triple')) return '🔄 iPhone lens switching (fisheye up close)';
+    if (l.includes('back') || l.includes('rear') || l.includes('environment')) return '📷 Main camera 1×';
     return d.label || ('Camera ' + (i+1));
 }
 
@@ -12139,11 +12151,58 @@ async function _mainLensZoom() {
     } catch (e) {}
 }
 
+// v8.52: Kamera-indstillinger man selv kan styre: linse (eller Automatic) og zoom
+function _syncCamCtrl() {
+    const sel = document.getElementById('cam-lens'), zs = document.getElementById('cam-zoom');
+    const zw = document.getElementById('cam-zoom-wrap'), zv = document.getElementById('cam-zoom-val');
+    if (!sel || !zs) return;
+    const track = videoStream?.getVideoTracks?.()[0];
+    navigator.mediaDevices.enumerateDevices().then(all => {
+        const devs = all.filter(d => d.kind === 'videoinput' && !/front|face|selfie|forside/i.test(d.label || ''));
+        const manual = localStorage.getItem('mtg_scan_camera_manual') === '1';
+        const cur = track?.getSettings?.().deviceId || '';
+        sel.innerHTML = `<option value="auto"${manual ? '' : ' selected'}>✨ Automatic</option>` +
+            devs.map((d, i) => `<option value="${_safeHTML(d.deviceId)}"${manual && d.deviceId === cur ? ' selected' : ''}>${_safeHTML(_camLabel(d, i))}</option>`).join('');
+    }).catch(() => {});
+    try {
+        const caps = track?.getCapabilities?.();
+        if (caps?.zoom && caps.zoom.max > caps.zoom.min) {
+            zs.min = caps.zoom.min; zs.max = Math.min(caps.zoom.max, 6); zs.step = caps.zoom.step || 0.1;
+            const z = track.getSettings?.().zoom ?? caps.zoom.min;
+            zs.value = z; zv.textContent = (+z).toFixed(1) + '×'; zw.style.display = '';
+        } else zw.style.display = 'none';
+    } catch (e) { zw.style.display = 'none'; }
+}
+async function chooseLens(v) {
+    if (v === 'auto') {
+        localStorage.removeItem('mtg_scan_camera_manual');
+        localStorage.removeItem('mtg_scan_camera');
+        localStorage.removeItem('mtg_scan_zoom_manual');
+        try { videoStream?.getTracks().forEach(t => t.stop()); } catch (e) {}
+        videoStream = null; _autoTuned = false;
+        await startCamera();
+        toast('📷 Automatic camera');
+    } else {
+        localStorage.removeItem('mtg_scan_zoom_manual');
+        _autoTuned = false;
+        await switchCamera(v);
+    }
+}
+function chooseZoom(v) {
+    const z = parseFloat(v);
+    document.getElementById('cam-zoom-val').textContent = z.toFixed(1) + '×';
+    localStorage.setItem('mtg_scan_zoom_manual', z);
+    try { videoStream?.getVideoTracks?.()[0]?.applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {}
+}
+
 async function autoTune(force) {
     if (_autoTuned && !force) return;
     _autoTuned = true;
     await _zoomOut();                 // ingen kunstig zoom — brugeren sigter selv
-    await _mainLensZoom();            // v8.51: undtagen på hovedlinsen, se ovenfor
+    const mz = parseFloat(localStorage.getItem('mtg_scan_zoom_manual') || '');
+    if (mz) { try { await videoStream?.getVideoTracks?.()[0]?.applyConstraints({ advanced: [{ zoom: mz }] }); } catch (e) {} }
+    else await _mainLensZoom();       // v8.51: lidt zoom på hovedlinsen, se ovenfor
+    _syncCamCtrl();
     applyFrame(76);                   // fast 5:7-sigtefelt midt i billedet
     getPaddle().catch(()=>{});        // hent den gode tekstlæser i baggrunden
 }
@@ -12254,12 +12313,12 @@ function clearROI() {
 
 // ── Fælles analyse af ét kort-canvas (bruges af både live og foto) ──
 // Vælger selv metode: collector-linje → navn. Gamle kort opdages automatisk.
-async function analyzeCardCanvas(card, log) {
+async function analyzeCardCanvas(card, log, extra) {
     const artHash = _dhashFromCanvas(_cardRegion(card, 0.06, 0.11, 0.88, 0.44, 1, 'part'));
 
     // v8.50: kend kortet på billedet først — hurtigt og uafhængigt af teksten.
     // Er billedgenkendelsen i tvivl (eller ikke hentet), læses teksten som før.
-    const byImage = await _recognizeByImage(card, log);
+    const byImage = await _recognizeByImage(card, log, extra);
     if (byImage) return { data: byImage, artHash };
     let data = null, hintSet = '', hintNum = '';
 
@@ -12342,11 +12401,50 @@ function _recRender(R) {
         el.textContent = '🔤 Text reading only' + (R.error ? ` — ${R.error}` : '');
     } else el.textContent = '';
 }
-async function _recognizeByImage(card, log) {
+// Kortet behøver ikke fylde rammen: prøv flere udsnit og brug det der ligner bedst.
+//  1) rammen  2) kortet fundet ud fra kanterne i et større område omkring rammen
+//  3) mindre udsnit midt i rammen (kortet holdt længere væk)
+function _recCandidates(card, extra) {
+    const out = [{ c: card, why: 'frame' }];
+    if (extra?.still && extra.box) {
+        const { still } = extra, b = extra.box;
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        const w = Math.min(still.width, b.w * 1.5), h = Math.min(still.height, b.h * 1.5);
+        const x0 = Math.max(0, Math.min(still.width - w, cx - w / 2));
+        const y0 = Math.max(0, Math.min(still.height - h, cy - h / 2));
+        const area = _cv('recarea', Math.round(w), Math.round(h));
+        area.getContext('2d').drawImage(still, x0, y0, w, h, 0, 0, area.width, area.height);
+        try { out.push({ c: _normalizeCardFromImage(area), why: 'found' }); } catch (e) {}
+    }
+    for (const k of [0.82, 0.66]) {
+        const w = card.width * k, h = card.height * k;
+        const c = _cv('recin' + k, Math.round(w), Math.round(h));
+        c.getContext('2d').drawImage(card, (card.width - w) / 2, (card.height - h) / 2, w, h, 0, 0, c.width, c.height);
+        out.push({ c, why: 'inner' });
+    }
+    return out;
+}
+const _recSure = list => {
+    const top = list[0]; if (!top || top.score < REC_MIN) return false;
+    return !list.some(r => r.name !== top.name && top.score - r.score < REC_GAP);
+};
+
+async function _recognizeByImage(card, log, extra) {
     const R = window.MHRecognizer;
     if (!R || R.state !== 'ready') return null;
-    let res = null;
-    try { res = await R.identify(card); } catch (e) { console.warn('[recognizer]', e); return null; }
+    let res = null, used = card, ms = 0;
+    try {
+        for (const cand of _recCandidates(card, extra)) {
+            const r = await R.identify(cand.c);
+            if (!r?.results?.length) continue;
+            ms += r.ms;
+            if (!res || r.results[0].score > res.results[0].score) { res = r; used = cand.c; }
+            // Sikkert og tydeligt træf: ingen grund til at prøve flere udsnit
+            if (_recSure(r.results) && r.results[0].score >= 0.65) break;
+        }
+    } catch (e) { console.warn('[recognizer]', e); return null; }
+    if (res) res.ms = ms;
+    card = used;
     const list = res?.results || [];
     const top = list[0];
     if (!top || top.score < REC_MIN) {
@@ -12467,6 +12565,7 @@ async function _grabStill() {
 let _imgCap = null, _imgCapTrack = null;
 
 // Tag det skarpest mulige stillbillede af kortet fra videoen og analysér
+let _lastGrabBox = null;
 async function analyzeFromVideo(showPreview) {
     const video = document.getElementById('camera-stream');
     if (!videoStream || !video.videoWidth) return false;
@@ -12486,6 +12585,7 @@ async function analyzeFromVideo(showPreview) {
         const x1 = Math.max(0, Math.min(1, b2.x)) * still.width;
         const y1 = Math.max(0, Math.min(1, b2.y)) * still.height;
         const w = Math.max(40, x1-x0), h = Math.max(40, y1-y0);
+        _lastGrabBox = { x: x0, y: y0, w, h };
         grab = _cv('grabc', Math.round(w), Math.round(h));
         grab.getContext('2d').drawImage(still, x0, y0, w, h, 0, 0, grab.width, grab.height);
     }
@@ -12502,7 +12602,7 @@ async function analyzeFromVideo(showPreview) {
         pv.getContext('2d').drawImage(card, 0, 0);
     }
     const log = [];
-    const { data, artHash } = await analyzeCardCanvas(card, log);
+    const { data, artHash } = await analyzeCardCanvas(card, log, still && g ? { still, box: _lastGrabBox } : null);
     if (showPreview) _photoStep(log.join('<br>'));
     if (!data) return false;
     await _scanSuccess(data, true, artHash, true);
@@ -13054,7 +13154,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.51 · Arcane';
+const APP_VERSION = '8.52 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
