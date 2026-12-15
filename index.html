@@ -7773,6 +7773,13 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .cam-ctrl select { background:var(--bg-card); color:var(--text, #eee); border:1px solid var(--border-lit, rgba(255,255,255,.2)); border-radius:8px; padding:5px 8px; font-size:12px; max-width:200px; }
 .cam-ctrl input[type=range] { width:110px; accent-color:var(--gold); }
 
+/* v8.54 — hvad scanneren så + antal i bulk-listen */
+#rec-seen { position:absolute; right:10px; bottom:34px; width:44px; height:62px; border-radius:4px; border:2px solid rgba(255,255,255,.35); z-index:6; display:none; box-shadow:0 2px 8px rgba(0,0,0,.5); pointer-events:none; }
+#rec-seen.ok { border-color:#5fd37a; }
+.batch-qty { display:flex; align-items:center; gap:4px; flex-shrink:0; }
+.batch-qty b { min-width:18px; text-align:center; font-size:13px; }
+.batch-qty button { width:28px; height:28px; border-radius:7px; border:1px solid var(--border-lit, rgba(255,255,255,.2)); background:var(--bg-panel, #1a1d2b); color:var(--text, #eee); font-size:16px; font-weight:800; line-height:1; cursor:pointer; padding:0; }
+
 </style>
 </head>
 <body>
@@ -7863,6 +7870,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.54</span> — Bulk scan: a card lying in the frame is counted once, even if the light or your hand changes the picture. Set the number of copies with − and + on each card in the list. A small picture in the corner of the camera shows exactly what the scanner looked at (green border = recognised). The main camera starts at 1.5× zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.53</span> — Automatic scanning picks up the next card right away: the app now uses the image recognition to see whether a new card has been put in the frame, instead of waiting for the picture to change a lot. Take the card away and it is ready to scan the same card again</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.52</span> — The scanner finds the card by itself: it no longer has to fill the frame. The app tries the frame, the card it finds from the edges and smaller crops, and uses the one that matches best. New camera settings under the picture: choose the lens yourself (or Automatic) and set the zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.51</span> — No more fisheye in the scanner on iPhone: it now uses the main camera (1×) instead of the ultra-wide lens, with a little zoom so the card fills the frame from about 20–25 cm away, where the picture is sharp</div>
@@ -8297,6 +8305,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div id="scan-line"></div>
         <div id="scan-guide">Hold the card inside the frame — it does not have to fill it</div>
         <div id="ocr-badge">Text reader: standard</div>
+        <canvas id="rec-seen" title="What the scanner saw"></canvas>
         <button id="torch-btn" onclick="toggleTorch()" title="Flashlight"
             style="display:none;position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:50%;
                    background:rgba(12,14,24,.6);border:1px solid rgba(255,255,255,.25);color:#fff;font-size:17px;
@@ -10888,12 +10897,44 @@ function renderBatchPanel() {
         return `<div style="display:flex;align-items:center;gap:8px;background:var(--bg-input);border-radius:7px;padding:5px 8px;">
             <img src="${c.thumb||c.img||''}" style="width:26px;height:36px;object-fit:cover;border-radius:3px;flex-shrink:0;background:var(--bg-panel);" loading="lazy">
             <div style="flex:1;min-width:0;">
-                <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.qty}× ${c.name}</div>
+                <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_safeHTML(c.name)}</div>
                 <div style="font-size:10px;color:var(--accent);font-weight:800;">${(c.set||'').toUpperCase()}</div>
             </div>
-            <div style="font-size:12px;font-weight:800;color:${big?'var(--gold-lt)':'var(--green)'};white-space:nowrap;">${fmt((c.price||0)*c.qty)}</div>
+            <div class="batch-qty">
+                <button onclick="batchChangeQty('${_safeHTML(c.id)}',-1)" aria-label="One less">−</button>
+                <b>${c.qty}</b>
+                <button onclick="batchChangeQty('${_safeHTML(c.id)}',1)" aria-label="One more">+</button>
+            </div>
+            <div style="font-size:12px;font-weight:800;color:${big?'var(--gold-lt)':'var(--green)'};white-space:nowrap;min-width:52px;text-align:right;">${fmt((c.price||0)*c.qty)}</div>
         </div>`;
     }).join('');
+}
+
+// v8.54: ret antallet på et scannet kort (også i samlingen/ønskelisten)
+function batchChangeQty(id, delta) {
+    const item = batchItems.find(x => x.id === id);
+    if (!item) return;
+    if (delta > 0) {
+        item.qty++;
+        if (batchTarget === 'collection') quickAddToCollection(item);
+        else {
+            const it = priceList.find(x => (x._listKey||x.id) === id) || priceList.find(x => x.name === item.name);
+            if (it) { it.amount += 1; saveList(); updateListView(); } else quickAddToWishlist(item);
+        }
+    } else {
+        if (batchTarget === 'collection') {
+            const it = collection.find(x => (x._colKey||x.id) === id && !x.foil);
+            if (it) { it.qty -= 1; if (it.qty <= 0) collection.splice(collection.indexOf(it), 1); }
+            saveCollection(); updateCollectionView();
+        } else {
+            const it = priceList.find(x => (x._listKey||x.id) === id) || priceList.find(x => x.name === item.name);
+            if (it) { it.amount -= 1; if (it.amount <= 0) priceList.splice(priceList.indexOf(it), 1); }
+            saveList(); updateListView();
+        }
+        item.qty--;
+        if (item.qty <= 0) batchItems.splice(batchItems.indexOf(item), 1);
+    }
+    renderBatchPanel(); vib(15);
 }
 
 function batchUndoLast() {
@@ -10936,7 +10977,7 @@ async function quickAddToWishlist(card) {
 }
 
 // ── Hurtig-gem direkte i samlingen (batch-scanning) ──
-let _lastQuickId = null, _lastQuickAt = 0;
+let _lastQuickId = null, _lastQuickAt = 0, _lastQuickName = '';
 function quickAddToCollection(card) {
     const key = card.id;
     const ex = collection.find(x => (x._colKey||x.id) === key && !x.foil);
@@ -11596,6 +11637,15 @@ async function _scanSuccess(data, isAuto, artHash, exact) {
             status.style.color = 'var(--muted)';
             return;
         }
+        // v8.54: _sceneChanged blev aldrig sat til false, så vagten ovenfor virkede ikke.
+        // Nu: samme kortnavn tælles først igen, når billedgenkendelsen har set kortet
+        // blive fjernet (eller et andet kort). Flere ens kort: brug + på listen.
+        if (isAuto && window.MHRecognizer?.state === 'ready' && _lastQuickName === card.name && !_recCardRemoved) {
+            status.innerText = `⏸ ${card.name} has been counted — tap + in the list for more copies`;
+            status.style.color = 'var(--muted)';
+            return;
+        }
+        _recCardRemoved = false; _lastQuickName = card.name;
         _lastQuickId = card.id; _lastQuickAt = Date.now();
         batchAdd(card);
         const n = batchItems.reduce((s,x) => s + x.qty, 0);
@@ -12146,7 +12196,7 @@ async function _mainLensZoom() {
         if (!track || _NOT_MAIN.test(track.label || '') || !track.label) return;
         const caps = track.getCapabilities?.();
         if (!caps?.zoom || caps.zoom.max < 1.5) return;
-        const z = Math.max(caps.zoom.min, Math.min(2, caps.zoom.max));
+        const z = Math.max(caps.zoom.min, Math.min(1.5, caps.zoom.max));
         await track.applyConstraints({ advanced: [{ zoom: z }] });
         const sl = document.getElementById('zoom-slider'); if (sl) sl.value = z;
     } catch (e) {}
@@ -12231,15 +12281,19 @@ function startAutoPilot() {
         _emptyFrames = 0;
 
         // Samme kort som sidst? Vent på et nyt
-        if (_lastDoneHash && _hamming(h, _lastDoneHash) <= 12) {
-            // v8.53: Fylder kortet ikke rammen, ligner to kort hinanden i kunst-hashen
-            // (den er mest baggrund). Spørg billedgenkendelsen om det VIRKELIG er samme kort.
-            const same = _lastRecKey ? await _recStillSameCard() : true;
-            if (same) {
-                _setHint('⏸ The card has been scanned — place the next one in the frame');
+        // v8.54: Fandt billedgenkendelsen sidste kort, spørges den HVER gang — også når
+        // billedet har ændret sig (hånd, foil-genskin). Før blev et kort der lå stille
+        // talt med igen og igen, så snart lyset ændrede sig lidt.
+        if (_lastRecKey) {
+            if (await _recStillSameCard()) {
+                _lastDoneHash = h;
+                _setHint('⏸ The card has been scanned — take it away or place the next one');
                 return;
             }
             _lastDoneHash = null; _prevHash = h; _stableCount = 1;   // nyt kort — scan med det samme
+        } else if (_lastDoneHash && _hamming(h, _lastDoneHash) <= 12) {
+            _setHint('⏸ The card has been scanned — place the next one in the frame');
+            return;
         }
         // Ligger kortet stille? (én stabil måling er nok — kortet ligger i en holder)
         if (_prevHash && _hamming(h, _prevHash) <= 8) _stableCount++;
@@ -12390,6 +12444,14 @@ async function analyzeCardCanvas(card, log, extra) {
 // ── BILLEDGENKENDELSE (card-recognizer.js) ──────────────────────
 const REC_MIN = 0.50;   // laveste lighed vi stoler på
 const REC_GAP = 0.04;   // afstand til nærmeste ANDET kort
+// Lille billede i hjørnet: præcis det udsnit billedgenkendelsen brugte
+function _recShowSeen(c, ok) {
+    const el = document.getElementById('rec-seen'); if (!el || !c) return;
+    el.width = 60; el.height = 84;
+    try { el.getContext('2d').drawImage(c, 0, 0, 60, 84); } catch (e) {}
+    el.style.display = 'block';
+    el.classList.toggle('ok', !!ok);
+}
 function _recStart() {
     const R = window.MHRecognizer; if (!R) return;
     if (!_recStart.hooked) { _recStart.hooked = true; R.onChange(_recRender); }
@@ -12457,15 +12519,17 @@ async function _recStillSameCard() {
         if (best && _recSure(best)) {
             _recGoneCount = 0;
             // Et andet kort → scan det. Samme navn (evt. et genoptryk med samme kunst) → vent.
-            return best[0].name === _lastRecKeyName;
+            if (best[0].name === _lastRecKeyName) return true;
+            _recCardRemoved = true;
+            return false;
         }
         // Ingen tydelig genkendelse to gange i træk: kortet er fjernet
-        if (++_recGoneCount >= 2) { _recGoneCount = 0; _lastRecKey = null; _lastDoneHash = null; }
+        if (++_recGoneCount >= 3) { _recGoneCount = 0; _lastRecKey = null; _lastDoneHash = null; _recCardRemoved = true; }
         return true;
     } catch (e) { return true; }
     finally { _recChecking = false; }
 }
-let _lastRecKeyName = '';
+let _lastRecKeyName = '', _recCardRemoved = true;
 
 async function _recognizeByImage(card, log, extra) {
     _lastRecKey = null;
@@ -12486,6 +12550,7 @@ async function _recognizeByImage(card, log, extra) {
     card = used;
     const list = res?.results || [];
     const top = list[0];
+    _recShowSeen(card, false);
     if (!top || top.score < REC_MIN) {
         log && top && log.push(`🧠 Image recognition unsure (${Math.round(top.score * 100)}) — reading the text`);
         return null;
@@ -12517,6 +12582,7 @@ async function _recognizeByImage(card, log, extra) {
     const data = await _lookupCollector({ set: pick.set, num: pick.cn, lang: pick.lang !== 'en' ? pick.lang : '' });
     if (!data) return null;
     _lastRecKey = _recKey(pick); _lastRecKeyName = pick.name; _recGoneCount = 0;
+    _recShowSeen(card, true);
     log && log.push(`🧠 Recognised by image: <b>${data.name}</b> · ${String(data.set || '').toUpperCase()} #${data.collector_number} (${Math.round(pick.score * 100)}, ${res.ms} ms)`);
     return data;
 }
@@ -13194,7 +13260,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.53 · Arcane';
+const APP_VERSION = '8.54 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
