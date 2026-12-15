@@ -7885,6 +7885,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.61</span> — Even faster scanner: with image recognition it scans continuously — no waiting for the card to lie still and no slow text reading on every picture. Slide the cards in one after the other. A card it does not know is read by its text after a moment</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.60</span> — The scanner beeps when a card is scanned, now also when the iPhone is on silent (while the scanner is open, and only if sound is on in the app), and the frame flashes green. The moving scan line is gone</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.59</span> — Bulk scan: scan first, look up afterwards. A recognised card goes on the list at once, and the price and picture are fetched from Scryfall in the background (⏳). Without network it waits and tries again, and nothing is lost if the app is closed</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.58</span> — Faster scanner: the picture is taken straight from the camera view instead of a full 4K still, the crop that worked last time is tried first, and automatic scanning checks the frame more often</div>
@@ -12480,13 +12481,22 @@ function startAutoPilot() {
         const busy = _sharpness();
         if (busy < 3.5) {
             _emptyFrames++;
-            if (_emptyFrames >= 2) { _lastDoneHash = null; _stableCount = 0; }
+            if (_emptyFrames >= 2) { _lastDoneHash = null; _stableCount = 0; _recCardRemoved = true; _lastRecKey = null; }
             _prevHash = null;
             document.getElementById('scan-overlay').classList.remove('locked');
             _setHint('Place a card in the frame');
             return;
         }
         _emptyFrames = 0;
+
+        // v8.61: Med billedgenkendelsen scannes der løbende — ingen venten på at kortet
+        // ligger stille, og intet langsomt tekstlæsnings-forsøg ved hvert billede.
+        if (window.MHRecognizer?.state === 'ready') {
+            _autoBusy = true;
+            try { await _recLiveStep(h); } catch (e) {}
+            _autoBusy = false;
+            return;
+        }
 
         // Samme kort som sidst? Vent på et nyt
         // v8.54: Fandt billedgenkendelsen sidste kort, spørges den HVER gang — også når
@@ -12531,7 +12541,34 @@ function startAutoPilot() {
         } else {
             _setHint('👀 Hold the card still…');
         }
-    }, 300);   // v8.58: før 420 ms
+    }, 120);   // v8.61: før 300 ms — en kørsel springes over, mens den forrige arbejder
+}
+
+// v8.61: Ét trin i den løbende scanning med billedgenkendelsen
+let _recMiss = 0;
+async function _recLiveStep(h) {
+    if (document.getElementById('scan-col-modal')?.style.display === 'flex') return;   // vinduet er åbent
+    // Uden for bulk-scan: vent til kortet er skiftet ud (bulk har sin egen vagt)
+    if (!batchMode && _lastRecKey) {
+        if (await _recStillSameCard()) { _setHint('⏸ The card has been scanned — take it away or place the next one'); return; }
+    }
+    const ok = await analyzeFromVideo(false, { live: true });
+    if (ok) { _recMiss = 0; _liveFails = 0; _lastDoneHash = h; return; }
+    _recMiss++;
+    // Kortet er væk/skiftet, når intet genkendes OG billedet har ændret sig tydeligt
+    if (_recMiss >= 3 && (!_lastDoneHash || _hamming(h, _lastDoneHash) > 12)) _recCardRemoved = true;
+    if (_recGuess && Date.now() - _recGuess.t < 1500) {
+        _setHint(`👀 Looks like ${_recGuess.name} — hold still (foil: tilt it a little against the glare)`);
+        return;
+    }
+    // Ukendt kort ligger i rammen længe: prøv tekstlæsningen én gang
+    if (_recMiss >= 8) {
+        _recMiss = 0;
+        _setHint('🔤 Not recognised by picture — reading the text…', 'var(--accent)');
+        const ok2 = await analyzeFromVideo(false, { slow: true });
+        if (ok2) { _lastDoneHash = h; return; }
+    }
+    _setHint('👀 Looking for the card…');
 }
 function stopAutoPilot() { clearInterval(_autoIv); _autoIv = null; _prevHash = null; _lastDoneHash = null; _stableCount = 0; }
 
@@ -12806,7 +12843,9 @@ async function _recognizeByImage(card, log, extra) {
     // Samme kort, flere tryk med samme kunst: lad bundteksten vælge tryk
     let pick = top;
     const samePrints = close.filter((r, i, a) => a.findIndex(o => o.set === r.set && o.cn === r.cn && o.lang === r.lang) === i);
-    if (samePrints.length > 1) {
+    // Samme kort som det, der lige er talt (ligger stadig i rammen): ingen tekstlæsning
+    const stillCounted = extra?.defer && top.name === _lastRecKeyName && !_recCardRemoved;
+    if (samePrints.length > 1 && !stillCounted) {
         try {
             const items = await readCardText(card);
             const bottom = items.filter(t => t.y > 0.86);
@@ -12923,13 +12962,13 @@ let _imgCap = null, _imgCapTrack = null;
 
 // Tag det skarpest mulige stillbillede af kortet fra videoen og analysér
 let _lastGrabBox = null;
-async function analyzeFromVideo(showPreview) {
+async function analyzeFromVideo(showPreview, opts) {
     const video = document.getElementById('camera-stream');
     if (!videoStream || !video.videoWidth) return false;
     // v8.58: Hurtig vej med billedgenkendelsen: klip direkte fra videoen i lav opløsning
     // (intet fuldt 4K-stillbillede). Kun hvis det ikke lykkes, tages den langsomme vej
     // med stillbillede og tekstlæsning.
-    if (window.MHRecognizer?.state === 'ready') {
+    if (window.MHRecognizer?.state === 'ready' && !opts?.slow) {
         const f = _scanCropCanvas(0, 0, 1, 1, 0.5, 'recf');
         const area = _scanCropCanvas(-0.25, -0.25, 1.5, 1.5, 0.35, 'reca');
         if (f) {
@@ -12952,6 +12991,7 @@ async function analyzeFromVideo(showPreview) {
             // Godt bud (foil) under autoscanning: nyt billede med det samme
             if (!showPreview && _recGuess && Date.now() - _recGuess.t < 800) return false;
         }
+        if (opts?.live) return false;   // løbende scanning: ingen langsom tekstlæsning her
     }
     // Beskær præcis dét sigtefeltet dækker — brugeren har lagt kortet i rammen
     // Tag et skarpt stillbillede og klip sigtefeltet ud af det
@@ -13539,7 +13579,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.60 · Arcane';
+const APP_VERSION = '8.61 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
