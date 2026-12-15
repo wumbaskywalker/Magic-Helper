@@ -7787,6 +7787,14 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
 .batch-foil.on { background:linear-gradient(90deg,#6a4cff,#2fb7ff,#4fe39a,#ffd34f); color:#0c0e18; border-color:transparent; }
 .cam-info { width:100%; text-align:center; font-size:9px; font-weight:600; color:var(--muted); opacity:.6; }
 
+/* v8.60 — ingen scan-linje, grønt blink ved scannet kort */
+#scan-line { display:none !important; }
+#scan-overlay.flash { animation: scan-flash .5s ease-out; }
+@keyframes scan-flash {
+    0%   { border-color:#5fd37a; box-shadow:0 0 0 9999px rgba(0,0,0,.52), inset 0 0 0 4px rgba(95,211,122,.9), 0 0 24px rgba(95,211,122,.9); }
+    100% { box-shadow:0 0 0 9999px rgba(0,0,0,.52); }
+}
+
 </style>
 </head>
 <body>
@@ -7877,6 +7885,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.60</span> — The scanner beeps when a card is scanned, now also when the iPhone is on silent (while the scanner is open, and only if sound is on in the app), and the frame flashes green. The moving scan line is gone</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.59</span> — Bulk scan: scan first, look up afterwards. A recognised card goes on the list at once, and the price and picture are fetched from Scryfall in the background (⏳). Without network it waits and tries again, and nothing is lost if the app is closed</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.58</span> — Faster scanner: the picture is taken straight from the camera view instead of a full 4K still, the crop that worked last time is tried first, and automatic scanning checks the frame more often</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.57</span> — Foil when scanning: in bulk scan, tap “✨ Foil” to save the next cards as foil, or tap Foil / Non-foil on a card in the list. When you scan a single card into the collection, the save window has a Foil button too. Foil cards get the foil price, and printings that only exist in foil (or not at all in foil) are set automatically</div>
@@ -8315,7 +8324,6 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
             <div class="aim-corner aim-bl"></div><div class="aim-corner aim-br"></div>
             <div id="collector-zone"></div>
         </div>
-        <div id="scan-line"></div>
         <div id="scan-guide">Hold the card inside the frame — it does not have to fill it</div>
         <div id="ocr-badge">Text reader: standard</div>
         <canvas id="rec-seen" title="What the scanner saw"></canvas>
@@ -10644,6 +10652,7 @@ function renderLegality(card) {
 async function startCamera() {
     const video = document.getElementById('camera-stream');
     _recStart();
+    _scanAudio(true);
     if (videoStream) {
         // Stream already alive — just resume playback and re-enable auto-scan
         video.srcObject = videoStream;
@@ -10689,6 +10698,7 @@ async function startCamera() {
 
 // Pause: stop auto-scan but keep stream alive so browser remembers permission
 function pauseCamera() {
+    _scanAudio(false);
     clearInterval(autoScanIv); autoScanIv = null;
     if (typeof stopAutoPilot === 'function') stopAutoPilot();
     const chk = document.getElementById('auto-scan-chk');
@@ -10699,6 +10709,7 @@ function pauseCamera() {
 }
 // Full stop: called when page is hidden or app is unloaded
 function stopCamera() {
+    _scanAudio(false);
     clearInterval(autoScanIv); autoScanIv = null;
     if (typeof _stopFrameWatch === 'function') _stopFrameWatch();
     if (typeof stopAutoPilot === 'function') stopAutoPilot();
@@ -11158,7 +11169,29 @@ async function toggleTorch() {
 }
 
 // ── Succes-blip ──
+// v8.60: grønt blink i rammen når et kort er scannet (iPhone kan ikke vibrere fra en webapp)
+function _scanFlash() {
+    const o = document.getElementById('scan-overlay'); if (!o) return;
+    o.classList.remove('flash'); void o.offsetWidth; o.classList.add('flash');
+    setTimeout(() => o.classList.remove('flash'), 500);
+}
+// v8.60: På iPhone er websider tavse når lydløs-knappen er slået til. Mens scanneren er
+// åben, beder vi om "playback"-lyd, så scanner-bippet høres alligevel (kun hvis lyd er
+// slået til i appen). Når scanneren lukkes, sættes det tilbage.
+function _scanAudio(on) {
+    try { if (navigator.audioSession) navigator.audioSession.type = on && soundEnabled ? 'playback' : 'auto'; } catch (e) {}
+    if (on && soundEnabled) {
+        const view = document.getElementById('view-scan');
+        if (view && !view._audioUnlock) {
+            view._audioUnlock = true;
+            // Lyd må først starte efter et tryk — lås den op ved første berøring i scanneren
+            view.addEventListener('pointerdown', () => { try { _ac(); } catch (e) {} }, { passive: true });
+        }
+        try { _ac(); } catch (e) {}
+    }
+}
 function sndScanOk() {
+    _scanFlash();
     if (!soundEnabled) return;
     try {
         const ac = _ac(), t = ac.currentTime;
@@ -11774,7 +11807,7 @@ async function _scanSuccess(data, isAuto, artHash, exact) {
     // Dyrt kort? → kasse-lyd + kraftigere vibration, ellers almindeligt bip
     const priceDkk = (card.price > 0 ? card.price : 0) * (rates.DKK || 7.46);
     const bigHit = priceDkk >= BIG_HIT_DKK;
-    if (bigHit) { sndCaChing(); vib([40,30,60,30,90]); }
+    if (bigHit) { _scanFlash(); sndCaChing(); vib([40,30,60,30,90]); }
     else        { sndScanOk();  vib([30,20,40]); }
     addScanHistory(card);
     return _scanAfterCard(card, isAuto, bigHit, status, data, artHash, exact);
@@ -13506,7 +13539,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.59 · Arcane';
+const APP_VERSION = '8.60 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
