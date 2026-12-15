@@ -7870,6 +7870,7 @@ body.mp-spectator #play-btns-bar .btn-red { display: none !important; }
         <div style="border-top:1px solid var(--border);padding-top:16px;margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.07em;margin-bottom:10px;">LATEST CHANGES</div>
             <div style="display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);line-height:1.5;">
+                <div><span style="color:var(--gold);font-weight:700;">v8.56</span> — Foil cards: glare and rainbows make the picture less clear, so the scanner now also accepts a card when several pictures in a row point to the same card. While it checks, it shows “Looks like …” — tilt the card a little if the glare is strong</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.55</span> — Fixed on iPhone: after the first scanned card the camera picture shrank to a small, zoomed-out view in the middle of the frame. The scanner now takes its picture straight from the camera view, and the view follows along if the camera changes resolution</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.54</span> — Bulk scan: a card lying in the frame is counted once, even if the light or your hand changes the picture. Set the number of copies with − and + on each card in the list. A small picture in the corner of the camera shows exactly what the scanner looked at (green border = recognised). The main camera starts at 1.5× zoom</div>
                 <div><span style="color:var(--gold);font-weight:700;">v8.53</span> — Automatic scanning picks up the next card right away: the app now uses the image recognition to see whether a new card has been put in the frame, instead of waiting for the picture to change a lot. Take the card away and it is ready to scan the same card again</div>
@@ -12312,6 +12313,10 @@ function startAutoPilot() {
                 if (ok) { _lastDoneHash = _scanArtHash() || h; _liveFails = 0; }
                 else {
                     _liveFails++;
+                    if (_recGuess && Date.now() - _recGuess.t < 3000) {
+                        _setHint(`👀 Looks like ${_recGuess.name} — hold still (foil: tilt it a little against the glare)`);
+                        _stableCount = 1;   // prøv igen med det samme
+                    } else
                     _setHint(_liveFails >= 2
                         ? '📷 Hard to read live — tap “Take a photo instead” for a sharp picture'
                         : '👀 Could not read — line the card up in the frame…');
@@ -12384,6 +12389,9 @@ async function analyzeCardCanvas(card, log, extra) {
     // Er billedgenkendelsen i tvivl (eller ikke hentet), læses teksten som før.
     const byImage = await _recognizeByImage(card, log, extra);
     if (byImage) return { data: byImage, artHash };
+    // Autoscanning med et godt bud (typisk foil): spring den langsomme tekstlæsning
+    // over og tag et nyt billede med det samme i stedet
+    if (extra?.auto && _recGuess && Date.now() - _recGuess.t < 800) return { data: null, artHash };
     let data = null, hintSet = '', hintNum = '';
 
     const items = await readCardText(card);
@@ -12501,6 +12509,17 @@ const _recSure = list => {
     return !list.some(r => r.name !== top.name && top.score - r.score < REC_GAP);
 };
 
+// v8.56: Afstemning over flere billeder (foil). REC_SOFT = laveste lighed der tæller.
+const REC_SOFT = 0.36;
+let _recVotes = [], _recGuess = null;
+function _recVote(top) {
+    const now = Date.now();
+    _recVotes = _recVotes.filter(v => now - v.t < 6000);
+    _recVotes.push({ name: top.name, score: top.score, t: now });
+    if (_recVotes.length > 5) _recVotes.shift();
+    return _recVotes.filter(v => v.name === top.name && v.score >= REC_SOFT).length;
+}
+
 // v8.53: Huske hvilket kort billedgenkendelsen sidst fandt, så autoscanningen kan se,
 // om der er lagt et nyt kort frem — også når kortet ikke fylder rammen.
 let _lastRecKey = null, _recChecking = false, _recGoneCount = 0;
@@ -12517,7 +12536,8 @@ async function _recStillSameCard() {
             const r = await R.identify(cand.c);
             const l = r?.results || [];
             if (l[0] && (!best || l[0].score > best[0].score)) best = l;
-            if (l[0] && _recKey(l[0]) === _lastRecKey && l[0].score >= REC_MIN) return true;  // samme kort
+            // samme kort (lav grænse: et foil-kort ligner sig selv svagere)
+            if (l[0] && l[0].name === _lastRecKeyName && l[0].score >= REC_SOFT) { _recGoneCount = 0; return true; }
         }
         if (best && _recSure(best)) {
             _recGoneCount = 0;
@@ -12554,16 +12574,25 @@ async function _recognizeByImage(card, log, extra) {
     const list = res?.results || [];
     const top = list[0];
     _recShowSeen(card, false);
-    if (!top || top.score < REC_MIN) {
-        log && top && log.push(`🧠 Image recognition unsure (${Math.round(top.score * 100)}) — reading the text`);
-        return null;
+    if (!top) return null;
+    // v8.56: Foil-kort giver genskin og regnbuer, så ligheden falder. Er billedet ikke
+    // sikkert nok, men peger flere billeder i træk på SAMME kort, stoler vi på det.
+    const strict = _recSure(list);
+    if (!strict) {
+        const votes = _recVote(top);
+        const other = list.find(r => r.name !== top.name);
+        const margin = top.score - (other ? other.score : 0);
+        if (!(top.score >= REC_SOFT && votes >= 2 && margin >= 0.04)) {
+            if (top.score >= REC_SOFT) {
+                _recGuess = { name: top.name, t: Date.now() };
+                log && log.push(`🧠 Probably <b>${_safeHTML(top.name)}</b> (${Math.round(top.score * 100)}) — checking again`);
+            } else log && log.push(`🧠 Image recognition unsure (${Math.round(top.score * 100)}) — reading the text`);
+            return null;
+        }
+        log && log.push(`🧠 Confirmed over several pictures (foil/glare) — ${votes}×`);
     }
-    // Ligner et ANDET kort næsten lige så meget, tør vi ikke vælge
-    const close = list.filter(r => top.score - r.score < REC_GAP);
-    if (close.some(r => r.name !== top.name)) {
-        log && log.push('🧠 Two different cards look alike — reading the text');
-        return null;
-    }
+    _recVotes = []; _recGuess = null;
+    const close = list.filter(r => r.name === top.name && top.score - r.score < REC_GAP);
     // Samme kort, flere tryk med samme kunst: lad bundteksten vælge tryk
     let pick = top;
     const samePrints = close.filter((r, i, a) => a.findIndex(o => o.set === r.set && o.cn === r.cn && o.lang === r.lang) === i);
@@ -12714,7 +12743,7 @@ async function analyzeFromVideo(showPreview) {
         pv.getContext('2d').drawImage(card, 0, 0);
     }
     const log = [];
-    const { data, artHash } = await analyzeCardCanvas(card, log, still && g ? { still, box: _lastGrabBox } : null);
+    const { data, artHash } = await analyzeCardCanvas(card, log, still && g ? { still, box: _lastGrabBox, auto: !showPreview } : { auto: !showPreview });
     if (showPreview) _photoStep(log.join('<br>'));
     if (!data) return false;
     await _scanSuccess(data, true, artHash, true);
@@ -13266,7 +13295,7 @@ function _cleanCardmarketUrl(url, name) {
         return name ? 'https://www.cardmarket.com/en/Magic/Products/Search?searchString=' + encodeURIComponent(String(name).split(' // ')[0]) : '#';
     }
 }
-const APP_VERSION = '8.55 · Arcane';
+const APP_VERSION = '8.56 · Arcane';
 // Reuse the embedded Cardmarket artwork from Search so the single-file build
 // keeps one canonical logo instead of duplicating a large image.
 function syncCardmarketBrand(){
